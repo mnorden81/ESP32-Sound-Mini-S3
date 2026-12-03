@@ -2409,7 +2409,7 @@ void WebServerManager::handleApiSoundUploadData() {
       // abgelehnten WAV-Kopf bleibt die alte Datei unveraendert.
       String name = server.arg("name");
       if (isValidSoundUploadName(name)) soundFS().remove("/" + name);
-    } else {
+    } else if (!uploadFailed) {
       Serial.printf("[SD-Upload] Fertig: %u Bytes\n", (unsigned)uploadBytes);
     }
     uint32_t      motorMask = uploadMotorMask;
