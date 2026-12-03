@@ -2,6 +2,13 @@
 
 Die Version wird bei jeder Änderung erhöht, weil sie als CRSF „Parameter Version Number“ an den Sender geht. Ab v0.09 gilt jede Version für S3 und C3. Neueste Version oben.
 
+## v0.17
+- **Neu: WAV-Prüfung beim Hochladen.** Die Weboberfläche liest den Dateianfang schon im Browser und lehnt Dateien ab, die das Modul nicht abspielen kann: MP3 mit .wav-Endung, keine WAV-Datei, komprimiert (z. B. ADPCM), 24/32 Bit, mehr als 2 Kanäle, über 48 kHz, zu groß für den freien Speicher. Die Meldung nennt den Grund und verweist auf den Sound-Aufbereiter. Hinweise (Datei wird trotzdem gespeichert) bei Stereo, über 22,05 kHz, 8 Bit oder abgeschnittener Datei. Das Modul prüft beim Empfang noch einmal (`wav_check.h`); eine vorhandene Datei gleichen Namens wird erst gelöscht, wenn der neue WAV-Kopf in Ordnung ist. Idee aus der Ziege-One-Firmware V0.42.
+- **Neu: Löschschutz.** Im Tab „Speicher“ zeigt eine Datei, die noch auf einem Platz liegt, „Belegt“ statt „Löschen“. Ein Klick nennt die Plätze („Wird noch verwendet von: …“); gelöscht wird nur über „Plätze leeren und löschen“. Auch `/api/sounddelete` lehnt eine belegte Datei ohne `force=1` ab (Fehler `in_use`).
+- Zeigt ein Platz auf eine fehlende Datei, steht oben unter „Zuordnung“ ein roter Hinweis, die Auswahl ist rot umrandet.
+- Gleich in allen Soundmodulen. Gilt für S3 und C3. Keine neuen Lua-Felder.
+- Noch nicht auf Hardware getestet.
+
 ## v0.16
 - Fix: Lua-Ordner „Sound-Zuordnung“: Die Auswahl „Datei“ übernimmt die gewählte Datei jetzt sichtbar. Bisher stand die aktuelle Datei vorne in der Liste; nach der Auswahl hat das Modul neu sortiert, das ELRS-Lua behält aber seine alte Liste und zeigte darum wieder den alten Namen (die Zuordnung wirkte „nicht übernommen“, ein zweiter Versuch konnte eine falsche Datei treffen). Jetzt bleibt die Liste immer alphabetisch und jede Datei auf ihrer Position. Fehlt die aktuelle Datei oder passt sie nicht mehr in die Liste (max. 20 Dateien / 200 Zeichen), steht sie ganz hinten. Gleich in allen Soundmodulen. Gilt für S3 und C3.
 - Noch nicht auf Hardware getestet.

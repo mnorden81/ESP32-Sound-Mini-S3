@@ -14,6 +14,7 @@
 #include "src/RC_Common/web_common.h"   // OTA-Update, /rc_common.js (RC_Common)
 #include "src/RC_Common/config_backup.h"   // v0.04: Einstellungs-Backups im Flash
 #include "sound_store.h"     // Sound-Speicher (Flash)
+#include "wav_check.h"       // v0.17: WAV-Kopf beim Hochladen pruefen
 #include "mem_info.h"        // v0.06: Speicherbelegung Flash/RAM
 #include "sound_map.h"       // v0.12: Sound-Zuordnung
 #include "src/RC_Common/funk_link.h"   // v0.14: Funk (ESP-NOW)
@@ -121,6 +122,14 @@ hr{border:none;border-top:1px solid var(--border);margin:10px 0}
 .st-use.free{color:var(--yellow)}
 .st-del{grid-row:span 2;align-self:center;background:none;border:1px solid var(--border);color:var(--red);border-radius:var(--r);padding:4px 10px;font-size:12px;cursor:pointer}
 .st-del.ask{background:var(--red);border-color:var(--red);color:#fff}
+.st-del.lock{color:var(--sub)}
+.st-del.lock:hover{border-color:var(--yellow);color:var(--yellow)}
+.st-lockbox{grid-column:1/-1;margin-top:6px;border:1px solid var(--yellow);border-radius:var(--r);padding:10px;font-size:12px;line-height:1.5}
+.st-lockbox .st-lb-btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.st-lockbox button{width:auto;margin:0;padding:6px 12px;font-size:12px}
+.st-miss{border:1px solid var(--red);border-radius:var(--r);padding:8px 10px;font-size:12px;line-height:1.5;margin-bottom:8px;color:var(--text)}
+select.miss{border-color:var(--red)}
+.st-up-warn{color:var(--yellow)}
 /* Toast */
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);
   background:var(--green);color:#fff;padding:10px 20px;border-radius:var(--r);
@@ -296,7 +305,7 @@ hr{border:none;border-top:1px solid var(--border);margin:10px 0}
     <div style="font-size:12px;color:var(--sub);margin-top:10px">
       Hochladen speichert die Datei mit ihrem Namen und legt sie auf diesen Sound.
       L&ouml;schen entfernt die Datei aus dem Sound-Speicher (Flash). Andere Sounds
-      w&auml;hlst du im Tab Speicher. Erwartet 16-Bit-PCM-WAV; wirkt sofort, ohne Neustart.
+      w&auml;hlst du im Tab Speicher. WAV, unkomprimiert, 8 oder 16 Bit, mono oder stereo, bis 48 kHz (wird vor dem Hochladen gepr&uuml;ft); wirkt sofort, ohne Neustart.
     </div>
   </div>
 </div>
@@ -687,7 +696,17 @@ function errText(c){
     sd_write :'Schreiben fehlgeschlagen (Speicher voll, schreibgeschuetzt oder defekt)',
     sd_busy  :'Speicher gerade belegt - bitte erneut versuchen',
     bad_name :'Ungueltiger Dateiname',
-    aborted  :'Uebertragung abgebrochen'
+    aborted  :'Uebertragung abgebrochen',
+    in_use   :'Datei liegt noch auf einem Platz',
+    wav_short:'Datei zu kurz fuer eine WAV-Datei',
+    wav_mp3  :'Das ist eine MP3-Datei mit .wav-Endung. Bitte als WAV speichern',
+    wav_riff :'Keine WAV-Datei (Kennung RIFF fehlt)',
+    wav_wave :'Keine WAV-Datei (Kennung WAVE fehlt)',
+    wav_nofmt:'WAV-Datei ist beschaedigt (Teil fmt fehlt)',
+    wav_format:'Komprimiertes Format wird nicht unterstuetzt, nur unkomprimiertes PCM',
+    wav_bits :'Nur 8 oder 16 Bit werden unterstuetzt',
+    wav_channels:'Nur mono oder stereo wird unterstuetzt',
+    wav_rate :'Samplerate zu hoch (hoechstens 48000 Hz)'
   };
   return m[c] ? m[c] : c;
 }
@@ -1191,8 +1210,65 @@ function updateSoundFileStatusDisplay(){
 }
 // Hochladen: behaelt den (angepassten) Originalnamen. slot = Platz, dem die
 // Datei gleich zugeordnet wird ('' = nur speichern).
+// v0.17: WAV-Kopf im Browser pruefen, BEVOR hochgeladen wird (gleiche
+// Grenzen wie der Abspieler und wav_check.h im Modul). cb({err:[],warn:[]}).
+var WAV_TIP=' Tipp: mit dem Sound-Aufbereiter (Ordner werkzeuge im Repo) umwandeln.';
+function checkWav(file,cb){
+  var r={err:[],warn:[]};
+  if(!/\.wav$/i.test(file.name)){ r.err.push('Nur .wav-Dateien erlaubt.'); cb(r); return; }
+  if(file.size<44){ r.err.push(errText('wav_short')+'.'); cb(r); return; }
+  if(sndLib&&sndLib.total){
+    var old=0; sndLib.files.forEach(function(f){ if(f.name.toLowerCase()===sanName(file.name).toLowerCase()) old=f.size; });
+    var fr=sndLib.total-sndLib.used+old;
+    if(file.size>fr){ r.err.push('Zu gross: '+(file.size/1048576).toFixed(2)+' MB, frei sind nur '+(Math.max(0,fr)/1048576).toFixed(2)+' MB. Kuerzer schneiden oder mit dem Sound-Aufbereiter verkleinern.'); cb(r); return; }
+  }
+  var rd=new FileReader();
+  rd.onerror=function(){ cb(r); };   // nicht lesbar: das Modul prueft selbst
+  rd.onload=function(){
+    var b=new Uint8Array(rd.result), n=b.length;
+    function tag(o,t){ return o+4<=n&&String.fromCharCode(b[o],b[o+1],b[o+2],b[o+3])===t; }
+    function u16(o){ return b[o]|(b[o+1]<<8); }
+    function u32(o){ return (b[o]|(b[o+1]<<8)|(b[o+2]<<16)|(b[o+3]<<24))>>>0; }
+    if(!tag(0,'RIFF')){
+      var mp3=(b[0]===73&&b[1]===68&&b[2]===51)||(b[0]===255&&(b[1]&224)===224);
+      r.err.push(errText(mp3?'wav_mp3':'wav_riff')+'.'+WAV_TIP); cb(r); return; }
+    if(!tag(8,'WAVE')){ r.err.push(errText('wav_wave')+'.'); cb(r); return; }
+    var o=12, fmt=null, dLen=-1, dOff=-1;
+    while(o+8<=n){
+      var len=u32(o+4);
+      if(tag(o,'fmt ')&&o+24<=n){ fmt={af:u16(o+8),ch:u16(o+10),sr:u32(o+12),bits:u16(o+22)};
+        if(fmt.af===0xFFFE&&len>=40&&o+34<=n) fmt.af=u16(o+32); }
+      if(tag(o,'data')){ dLen=len; dOff=o+8; break; }
+      o+=8+len+(len&1);
+    }
+    if(!fmt){ if(dOff>=0) r.err.push(errText('wav_nofmt')+'.'); cb(r); return; }
+    if(fmt.af!==1) r.err.push('Komprimiertes Format (Code '+fmt.af+') wird nicht unterstuetzt, nur unkomprimiertes PCM.'+WAV_TIP);
+    else if(fmt.bits!==8&&fmt.bits!==16) r.err.push(fmt.bits+' Bit wird nicht unterstuetzt, nur 8 oder 16 Bit.'+WAV_TIP);
+    else if(fmt.ch!==1&&fmt.ch!==2) r.err.push(fmt.ch+' Kanaele werden nicht unterstuetzt, nur mono oder stereo.'+WAV_TIP);
+    else if(fmt.sr>48000) r.err.push('Samplerate '+fmt.sr+' Hz ist zu hoch (hoechstens 48000 Hz).'+WAV_TIP);
+    if(r.err.length){ cb(r); return; }
+    if(fmt.ch===2) r.warn.push('Stereo belegt doppelt so viel Speicher wie mono');
+    if(fmt.sr>22050) r.warn.push(fmt.sr+' Hz belegt viel Speicher, 22050 Hz reichen meist');
+    if(fmt.bits===8) r.warn.push('8 Bit klingt rauschiger, 16 Bit wird empfohlen');
+    if(dOff>=0&&dOff+dLen>file.size+1) r.warn.push('Datei scheint abgeschnitten');
+    cb(r);
+  };
+  rd.readAsArrayBuffer(file.slice(0,4096));
+}
 function uploadWav(file,slot,statusEl,progEl,done){
   if(!file) return;
+  checkWav(file,function(chk){
+    if(chk.err.length){
+      if(progEl) progEl.className='row';
+      if(statusEl) statusEl.textContent='Nicht hochgeladen: '+file.name+' - '+chk.err.join(' ');
+      toast('Upload abgelehnt: '+file.name,1);
+      if(done) done(false);
+      return;
+    }
+    uploadWavSend(file,slot,statusEl,progEl,done,chk.warn);
+  });
+}
+function uploadWavSend(file,slot,statusEl,progEl,done,warn){
   var name=sanName(file.name);
   if(progEl) progEl.className='row';
   if(statusEl) statusEl.textContent='Hochladen '+name+' … (0%)';
@@ -1206,10 +1282,13 @@ function uploadWav(file,slot,statusEl,progEl,done){
   x.onload=function(){
     var d=null; try{ d=JSON.parse(x.responseText); }catch(e){}
     if(d&&d.ok){
-      if(statusEl) statusEl.textContent='Fertig: '+d.file+' ('+fmtKB(d.size)+')';
-      toast(name===file.name?(name+' gespeichert'):(file.name+' gespeichert als '+name));
+      if(statusEl){
+        statusEl.textContent='Fertig: '+d.file+' ('+fmtKB(d.size)+')'+(warn&&warn.length?'. Hinweis: '+warn.join(', ')+'.':'');
+        statusEl.className=warn&&warn.length?'st-up-warn':'';
+      }
+      toast((name===file.name?(name+' gespeichert'):(file.name+' gespeichert als '+name))+(warn&&warn.length?' (mit Hinweis)':''));
     } else {
-      if(statusEl) statusEl.textContent='Fehler: '+errText(d?d.error:'');
+      if(statusEl){ statusEl.textContent='Fehler: '+errText(d?d.error:''); statusEl.className=''; }
       toast('Upload fehlgeschlagen',1);
     }
     loadSoundFileStatus(); if(sndLib) loadSoundLib();
@@ -1232,12 +1311,12 @@ function deleteSlotFile(slot,label){
   var f=sndSlots[slot];
   if(!f||!f.file){ toast('Kein Sound zugeordnet',1); return; }
   if(!confirm('Datei "'+f.file+'" aus dem Sound-Speicher loeschen? Alle Plaetze mit dieser Datei werden leer.')) return;
-  deleteWav(f.file,function(){ toast(label+': '+f.file+' geloescht'); });
+  deleteWav(f.file,function(){ toast(label+': '+f.file+' geloescht'); },true);
 }
 function deleteSoundSlotFile(){ deleteSlotFile(curSlotKey(),'Sound '+curSnd); }
 function deleteMotorFile(slot){ deleteSlotFile(slot,slot==='loop'?'Loop':slot==='shut'?'Standgas':'Start'); }
-function deleteWav(name,ok){
-  xpost('/api/sounddelete?name='+encodeURIComponent(name),{},function(r){
+function deleteWav(name,ok,force){
+  xpost('/api/sounddelete?name='+encodeURIComponent(name)+(force?'&force=1':''),{},function(r){
     var d=null; try{ d=JSON.parse(r); }catch(e){}
     if(d&&d.ok){ if(ok) ok(); }
     else toast('Loeschen fehlgeschlagen: '+errText(d?d.error:''),1);
@@ -1260,7 +1339,12 @@ function renderSoundLib(){
   if(tx) tx.textContent=total ? (d.files.length+' Sounds, '+(used/1048576).toFixed(2)+' MB von '+(total/1048576).toFixed(2)+' MB belegt, '+((total-used)/1048576).toFixed(2)+' MB frei') : 'Sound-Speicher nicht verfuegbar';
   var tt=document.getElementById('st-title'); if(tt) tt.textContent='Speicher ('+(d.store||'')+')';
   var names=d.files.map(function(f){return f.name;});
-  var h='';
+  var lnames=names.map(function(n){return n.toLowerCase();});
+  var h='', miss=[];
+  d.slots.forEach(function(s){ if(s.file&&lnames.indexOf(s.file.toLowerCase())<0) miss.push(s); });
+  // v0.17: Hinweis, wenn ein Platz auf eine fehlende Datei zeigt
+  if(miss.length) h+='<div class="st-miss">&#9888; '+miss.map(function(s){return '<b>'+escH(s.label)+'</b> zeigt auf '+escH(s.file);}).join(', ')+
+    '. Die Datei fehlt im Speicher, deshalb bleibt '+(miss.length>1?'es dort':'dieser Platz')+' still. Datei neu hochladen oder einen anderen Sound w&auml;hlen.</div>';
   d.slots.forEach(function(s,i){
     if(i===0) h+='<div class="st-grp">Motor</div>';
     if(i===3) h+='<div class="st-grp">Sounds</div>';
@@ -1272,22 +1356,29 @@ function renderSoundLib(){
       opts+='<option value="'+escH(n)+'"'+(n===s.file?' selected':'')+'>'+escH(bareName(n))+(miss?' (fehlt)':'')+'</option>';
     });
     h+='<div class="st-slot"><label for="st-sel-'+s.key+'">'+escH(s.label)+'</label>'+
-       '<select id="st-sel-'+s.key+'" data-slot="'+s.key+'" onchange="setSlotFile(this)">'+opts+'</select>'+
+       '<select id="st-sel-'+s.key+'"'+(s.file&&lnames.indexOf(s.file.toLowerCase())<0?' class="miss"':'')+' data-slot="'+s.key+'" onchange="setSlotFile(this)">'+opts+'</select>'+
        (i<3?'<span></span>':'<button class="st-ib" title="Testen" onclick="testSlot(\''+s.key+'\')">&#9654;</button>')+'</div>';
   });
   document.getElementById('st-slots').innerHTML=h;
   var fh='';
   d.files.forEach(function(f,i){
     var users=d.slots.filter(function(s){return s.file.toLowerCase()===f.name.toLowerCase();}).map(function(s){return s.label;});
-    var ask=(delAsk===f.name);
+    var ask=(delAsk===f.name), lock=users.length>0;
+    // v0.17: Loeschschutz - belegte Datei zeigt "Belegt" statt "Loeschen"
     fh+='<div class="st-file"><div class="st-fn">'+escH(f.name)+' <span class="st-sz">'+fmtKB(f.size)+'</span></div>'+
-        '<button class="st-del'+(ask?' ask':'')+'" onclick="libDelete('+i+')">'+(ask?'Wirklich?':'L&ouml;schen')+'</button>'+
-        '<div class="st-use'+(users.length?'':' free')+'">'+(users.length?'spielt auf: '+escH(users.join(', ')):'keinem Platz zugeordnet')+'</div></div>';
+        (lock?'<button class="st-del lock" onclick="libDelete('+i+')">&#128274; Belegt</button>'
+             :'<button class="st-del'+(ask?' ask':'')+'" onclick="libDelete('+i+')">'+(ask?'Wirklich?':'L&ouml;schen')+'</button>')+
+        '<div class="st-use'+(lock?'':' free')+'">'+(lock?'spielt auf: '+escH(users.join(', ')):'keinem Platz zugeordnet')+'</div>'+
+        (lock&&ask?'<div class="st-lockbox"><b>Wird noch verwendet von: '+escH(users.join(', '))+'.</b><br>Wenn du die Datei l&ouml;schst, '+
+          (users.length>1?'werden diese Pl&auml;tze':'wird dieser Platz')+' leer und spielt nichts mehr. Besser: erst oben unter &bdquo;Zuordnung&ldquo; einen anderen Sound w&auml;hlen.'+
+          '<div class="st-lb-btns"><button class="btn btn-r" onclick="libDelete('+i+',1)">Pl&auml;tze leeren und l&ouml;schen</button>'+
+          '<button class="btn btn-s" onclick="delAsk=\'\';renderSoundLib()">Abbrechen</button></div></div>':'')+
+        '</div>';
   });
   if(d.more) fh+='<div class="st-use">Weitere Dateien werden nicht angezeigt.</div>';
   document.getElementById('st-files').innerHTML=fh||'<div class="st-use">Noch keine Sounds gespeichert.</div>';
   var ru=document.getElementById('st-rule');
-  if(ru) ru.textContent='Der Name bleibt erhalten. Umlaute werden ersetzt (ä → ae), Leerzeichen werden zu _, höchstens '+sndMaxLen+' Zeichen plus .wav.';
+  if(ru) ru.textContent='Der Name bleibt erhalten. Umlaute werden ersetzt (ä → ae), Leerzeichen werden zu _, höchstens '+sndMaxLen+' Zeichen plus .wav. Erlaubt: WAV, unkomprimiert, 8 oder 16 Bit, mono oder stereo, bis 48 kHz.';
 }
 function setSlotFile(sel){
   var slot=sel.getAttribute('data-slot'), file=sel.value;
@@ -1304,11 +1395,17 @@ function setSlotFile(sel){
 function testSlot(slot){
   xpost('/api/sound',{id:parseInt(slot),test:true},function(){ toast('Sound '+slot+' wird gespielt'); });
 }
-function libDelete(i){
+function libDelete(i,force){
   var f=sndLib.files[i]; if(!f) return;
-  if(delAsk!==f.name){ delAsk=f.name; renderSoundLib(); return; }
+  // v0.17: belegte Datei - erster Klick zeigt die Plaetze, zweiter schliesst
+  // den Hinweis wieder; geloescht wird nur ueber "Plaetze leeren und loeschen"
+  var lock=sndLib.slots.some(function(s){return s.file.toLowerCase()===f.name.toLowerCase();});
+  if(!force){
+    if(delAsk!==f.name){ delAsk=f.name; renderSoundLib(); return; }
+    if(lock){ delAsk=''; renderSoundLib(); return; }
+  }
   delAsk='';
-  deleteWav(f.name,function(){ toast(f.name+' geloescht'); });
+  deleteWav(f.name,function(){ toast(f.name+' geloescht'+(lock?', Plaetze leer':'')); },!!force);
 }
 function libUpload(files){
   var list=[].slice.call(files||[]);
@@ -2163,6 +2260,54 @@ static uint32_t uploadBytes   = 0;
 // v7.11: Bitmaske der fuer die Dauer des Uploads freigegebenen Motor-Handles
 // (siehe releaseIdleSoundHandles()) - am Ende wieder herzustellen.
 static uint32_t uploadMotorMask = 0;
+// v0.17: WAV-Kopf pruefen, BEVOR die alte Datei geloescht wird. Die ersten
+// WAV_CHECK_HDR Bytes werden gepuffert; erst wenn sie geprueft sind, wird
+// die alte Datei entfernt und die neue geoeffnet (uploadCheckAndOpen()). Faellt
+// die Pruefung durch, bleibt die alte Datei unveraendert.
+static uint8_t uploadHdr[WAV_CHECK_HDR];
+static size_t  uploadHdrLen    = 0;
+static bool    uploadHdrDone   = false;
+static bool    uploadTargetOpen = false;   // alte Datei entfernt, neue angelegt
+
+// v0.17: WAV-Kopf in uploadHdr pruefen; wenn gut, alte Datei entfernen,
+// neue anlegen und den gepufferten Anfang schreiben. total = Dateigroesse,
+// wenn der Upload schon zu Ende ist (sonst 0). false = Fehler (uploadFailed
+// gesetzt). Laeuft mit gehaltenem Mutex (seit UPLOAD_FILE_START).
+static bool uploadCheckAndOpen(const String& name, uint32_t total) {
+  uploadHdrDone = true;
+  const char* err = wavCheckHeader(uploadHdr, uploadHdrLen, total);
+  if (err) {
+    uploadFailed = true; uploadErrCode = err;
+    Serial.printf("[Upload] /%s abgelehnt: %s\n", name.c_str(), err);
+    return false;
+  }
+  soundFS().remove("/" + name);
+  if (soundFS().exists("/" + name)) {
+    // Datei liess sich trotz Schliessversuch nicht entfernen - lieber
+    // sauber mit Fehler abbrechen als stillschweigend an die alte Datei
+    // anzuhaengen. Haeufigste Ursache auf SD: FAT-Attribut
+    // "schreibgeschuetzt" (Abhilfe am PC: attrib -r X:\*.wav).
+    uploadFailed = true; uploadErrCode = "sd_locked";
+    logSdUploadFail(name.c_str(), "sd_locked (Datei schreibgeschuetzt?)", uploadMotorMask, 0);
+    return false;
+  }
+  uploadTargetOpen = true;
+  uploadFile = soundFS().open("/" + name, FILE_WRITE);
+  if (!uploadFile) {
+    uploadFailed = true; uploadErrCode = "sd_write";
+    logSdUploadFail(name.c_str(), "sd_write (open fehlgeschlagen)", uploadMotorMask, 0);
+    return false;
+  }
+  Serial.printf("[SD-Upload] Start: /%s\n", name.c_str());
+  size_t w = uploadFile.write(uploadHdr, uploadHdrLen);
+  uploadBytes += w;
+  if (w != uploadHdrLen) {
+    uploadFailed = true; uploadErrCode = "sd_write";
+    logSdUploadFail(name.c_str(), "sd_write (Teilschreibvorgang)", uploadMotorMask, uploadBytes);
+    return false;
+  }
+  return true;
+}
 
 // Eigentlicher Upload-Callback: wird vom ESP32-WebServer fuer JEDES Haeppchen
 // der multipart/form-data-Uebertragung erneut aufgerufen (upload.status
@@ -2226,49 +2371,27 @@ void WebServerManager::handleApiSoundUploadData() {
     uploadMutexHeld = true;
     uploadMotorMask   = motorMask;
 
-    soundFS().remove("/" + name);
-    if (soundFS().exists("/" + name)) {
-      // Datei liess sich trotz Schliessversuch nicht entfernen - lieber
-      // sauber mit Fehler abbrechen als stillschweigend an die alte Datei
-      // anzuhaengen.
-      // BESTAETIGTE Hauptursache (Feldanalyse v7.12): die Datei traegt auf der
-      // SD-Karte das FAT-Attribut "schreibgeschuetzt" (AM_RDO). FatFs lehnt
-      // f_unlink() darauf mit FR_DENIED ab, und auch ein Oeffnen mit
-      // FILE_WRITE scheitert - Loeschen UND Ueberschreiben sind also blockiert.
-      // Windows uebernimmt dieses Attribut beim Kopieren auf die Karte oft
-      // unbemerkt mit, und zwar nur fuer einzelne Dateien. Genau daher das
-      // lange verwirrende Bild "Sound 1 und 3 gehen nicht, 5-7 schon" und das
-      // Wandern des Fehlers nach einem Dateitausch per Kartenleser.
-      // Abhilfe am PC: attrib -r X:\*.wav
-      // Die Firmware kann das Attribut ueber das Arduino-SD-API NICHT selbst
-      // zuruecksetzen (kein f_chmod() exponiert) - deshalb hier bewusst nur
-      // ein sauberer, klar benannter Abbruch statt eines stillen Fehlers.
-      uploadFailed = true; uploadErrCode = "sd_locked";
-      logSdUploadFail(name.c_str(), "sd_locked (Datei schreibgeschuetzt?)", motorMask, 0);
-      sdMutexGive(); uploadMutexHeld = false;
-      uploadMotorMask = 0;
-      soundMapReloadUsers(name.c_str()); // Mutex ist jetzt frei - alte Datei besteht ja weiter
-      restoreSoundHandles(motorMask);
-      return;
-    }
-    uploadFile = soundFS().open("/" + name, FILE_WRITE);
-    if (!uploadFile) {
-      uploadFailed = true; uploadErrCode = "sd_write";
-      logSdUploadFail(name.c_str(), "sd_write (SD.open fehlgeschlagen)", motorMask, 0);
-      sdMutexGive(); uploadMutexHeld = false;
-      uploadMotorMask = 0;
-      // Datei existiert nach dem entfernten Original nicht mehr - nichts
-      // Sinnvolles zum Neuladen da, target bleibt bewusst leer (FileOK=false).
-      restoreSoundHandles(motorMask);
-      return;
-    }
-    Serial.printf("[SD-Upload] Start: /%s\n", name.c_str());
+    // v0.17: Alte Datei erst entfernen, wenn der WAV-Kopf geprueft ist
+    // (uploadCheckAndOpen() beim ersten Schreiben).
+    uploadHdrLen = 0; uploadHdrDone = false; uploadTargetOpen = false;
 
   } else if (upload.status == UPLOAD_FILE_WRITE) {
-    if (uploadFailed || !uploadFile) return; // vorheriger Fehler - Rest verwerfen
-    size_t written = uploadFile.write(upload.buf, upload.currentSize);
+    if (uploadFailed) return; // vorheriger Fehler - Rest verwerfen
+    const uint8_t* buf = upload.buf;
+    size_t n = upload.currentSize;
+    if (!uploadHdrDone) {
+      // v0.17: Dateianfang sammeln, bis WAV_CHECK_HDR Bytes da sind
+      size_t take = WAV_CHECK_HDR - uploadHdrLen;
+      if (take > n) take = n;
+      memcpy(uploadHdr + uploadHdrLen, buf, take);
+      uploadHdrLen += take; buf += take; n -= take;
+      if (uploadHdrLen < WAV_CHECK_HDR) return;   // noch zu wenig - naechstes Haeppchen
+      if (!uploadCheckAndOpen(server.arg("name"), 0)) return;
+    }
+    if (!uploadFile || n == 0) return;
+    size_t written = uploadFile.write(buf, n);
     uploadBytes += written;
-    if (written != upload.currentSize) {
+    if (written != n) {
       uploadFailed = true; uploadErrCode = "sd_write"; // z.B. SD-Karte voll
       // Teilschreibvorgang - typischstes Zeichen fuer eine volle Karte.
       logSdUploadFail(server.arg("name").c_str(), "sd_write (Teilschreibvorgang)",
@@ -2276,10 +2399,14 @@ void WebServerManager::handleApiSoundUploadData() {
     }
 
   } else if (upload.status == UPLOAD_FILE_END || upload.status == UPLOAD_FILE_ABORTED) {
-    if (uploadFile) uploadFile.close();
     if (upload.status == UPLOAD_FILE_ABORTED) { uploadFailed = true; uploadErrCode = "aborted"; }
-    if (uploadFailed) {
-      // Unvollstaendige/fehlerhafte Datei nicht auf der Karte stehen lassen.
+    // v0.17: kleine Datei (unter WAV_CHECK_HDR Bytes) - jetzt pruefen
+    if (!uploadFailed && !uploadHdrDone) uploadCheckAndOpen(server.arg("name"), (uint32_t)uploadHdrLen);
+    if (uploadFile) uploadFile.close();
+    if (uploadFailed && uploadTargetOpen) {
+      // Unvollstaendige/fehlerhafte Datei nicht im Speicher stehen lassen.
+      // v0.17: nur wenn die neue Datei schon angelegt war - bei einem
+      // abgelehnten WAV-Kopf bleibt die alte Datei unveraendert.
       String name = server.arg("name");
       if (isValidSoundUploadName(name)) soundFS().remove("/" + name);
     } else {
@@ -2403,6 +2530,23 @@ void WebServerManager::handleApiSoundDelete() {
   if (!soundNameOk(name.c_str(), false)) {   // v0.12: jede WAV-Datei im Sound-Speicher
     server.send(400, "application/json", "{\"ok\":false,\"error\":\"bad_name\"}");
     return;
+  }
+
+  // v0.17: Loeschschutz. Liegt die Datei noch auf einem Platz, wird sie nur
+  // mit force=1 geloescht (Web: "Plaetze leeren und loeschen"). Sonst kommt
+  // in_use mit den Plaetzen zurueck, die dann still waeren.
+  if (server.arg("force") != "1") {
+    String used;
+    for (int i = 0; i < SND_FILE_SLOTS; i++)
+      if (config.Sound_File[i][0] && strcasecmp(config.Sound_File[i], name.c_str()) == 0) {
+        if (used.length()) used += ", ";
+        used += soundMapSlotLabel(i);
+      }
+    if (used.length()) {
+      server.send(409, "application/json",
+                  "{\"ok\":false,\"error\":\"in_use\",\"used\":\"" + jsonEscape(used.c_str()) + "\"}");
+      return;
+    }
   }
 
   // v7.09: wie beim Upload erst das evtl. gerade laufende Sound-Objekt

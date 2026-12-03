@@ -206,9 +206,18 @@ PST.soundCore = function (o) {
       var existed = !!fsize(n);
       files = files.filter(function (f) { return f.name !== n; }); files.push({ name: n, size: 48000 });
       if (q.slot && slotOf(q.slot) >= 0) C.sound_files[q.slot] = n;
-      return PST.json({ ok: true, existed: existed, file: n });
+      return PST.json({ ok: true, existed: existed, file: n, size: 48000 });
     },
-    '/api/sounddelete': function (q) { files = files.filter(function (f) { return f.name !== q.name; }); return PST.json({ ok: true }); },
+    '/api/sounddelete': function (q) {
+      // Loeschschutz (Sound Mini v0.17, Sound-Basis v7.28, MS-Sound v1.16): belegte Datei nur mit force=1
+      var n = String(q.name || '').toLowerCase();
+      var users = SLOTS.filter(function (k) { return (C.sound_files[k] || '').toLowerCase() === n; });
+      if (users.length && q.force !== '1')
+        return PST.json({ ok: false, error: 'in_use', used: users.map(function (k) { return LABEL[SLOTS.indexOf(k)]; }).join(', ') }, 409);
+      users.forEach(function (k) { C.sound_files[k] = ''; });
+      files = files.filter(function (f) { return f.name.toLowerCase() !== n; });
+      return PST.json({ ok: true });
+    },
     '/api/sdexport': function () {
       var n = 'config_' + ('000' + (backups.length + 1)).slice(-4) + '_v' + String(o.version || '').replace('.', '') + '.json';
       backups.push({ name: n, size: JSON.stringify(C).length, data: JSON.parse(JSON.stringify(C)) });
