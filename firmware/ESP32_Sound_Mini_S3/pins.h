@@ -118,6 +118,7 @@
 
 // ── Port B: Hardware-UART1 (Serial1), Rolle waehlbar ─────────────────
 // S.Port-Rolle: TX -[1N4148 Anode->Kathode]-> S.Port-Signal <- RX
+//               dazu notwendig 10 kOhm von S.Port-Signal nach GND
 #define PIN_PORTB_RX  7
 #define PIN_PORTB_TX  8
 

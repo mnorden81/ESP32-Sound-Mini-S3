@@ -13,11 +13,16 @@
  * Schaltung (Half-Duplex, S.Port ist invertierter UART 57600 Baud):
  *
  *   ESP32 UART TX ──[1N4148 Anode→Kathode]──┬── S.Port Signal (gelb)
- *   ESP32 UART RX ───────────────────────────┘
- *   ESP32 GND ──────────────────────────────────────── S.Port GND (schwarz)
+ *   ESP32 UART RX ───────────────────────────┤
+ *                                        [10 kΩ]
+ *   ESP32 GND ───────────────────────────────┴──────── S.Port GND (schwarz)
  *
  *   Diode 1N4148: Anode an UART TX, Kathode Richtung Bus
  *   (schwarzer Ring zeigt WEG vom ESP32, Richtung S.Port Kabel)
+ *   Widerstand 10 kΩ (4,7 kΩ geht auch) von der Signalleitung nach GND:
+ *   NOTWENDIG. S.Port ist invertiert (Ruhepegel LOW), die Diode kann die
+ *   Leitung nur nach HIGH ziehen. Ohne Widerstand haengt die Leitung
+ *   zwischen den Telegrammen offen.
  *
  * Sensor Poll-IDs (Werkseinstellung, je nach Projekt im Web aenderbar):
  *   Sensor 1 (Pack 1): Physical ID 1 (EdgeTX) → Poll-Byte 0xA1
