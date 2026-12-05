@@ -9,6 +9,6 @@
 #ifndef RC_COMMON_H
 #define RC_COMMON_H
 
-#define RC_COMMON_VERSION "1.5.2"
+#define RC_COMMON_VERSION "1.5.3"
 
 #endif
