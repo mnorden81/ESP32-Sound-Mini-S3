@@ -86,3 +86,35 @@ uint8_t uartRoleFromSoundMiniLegacy(int legacy) {
 uint8_t uartRoleFromMultiswitchLegacy(int legacy) {
     return (legacy >= 0 && legacy <= 3) ? (uint8_t)legacy : UROLE_OFF;
 }
+
+// ── S.Port-Sensoren ─────────────────────────────────────────────────────
+// Poll-Bytes der Physical IDs 1..28 (ID-Bits 0-4, Paritaet in Bit 5-7)
+static const uint8_t SPORT_POLL_BYTES[SPORT_ID_COUNT] = {
+    0x00, 0xA1, 0x22, 0x83, 0xE4, 0x45, 0xC6, 0x67, 0x48, 0xE9, 0x6A, 0xCB, 0xAC, 0x0D,
+    0x8E, 0x2F, 0xD0, 0x71, 0xF2, 0x53, 0x34, 0x95, 0x16, 0xB7, 0x98, 0x39, 0xBA, 0x1B};
+
+uint8_t sportPollToIndex(uint8_t poll) {
+    for (uint8_t i = 0; i < SPORT_ID_COUNT; i++) if (SPORT_POLL_BYTES[i] == poll) return i;
+    return 0xFF;
+}
+
+uint8_t sportPollFromIndex(uint8_t index) {
+    return index < SPORT_ID_COUNT ? SPORT_POLL_BYTES[index] : SPORT_POLL_DEFAULT[0];
+}
+
+const char* sportPollOptions() {
+    return "ID 1 (00);ID 2 (A1);ID 3 (22);ID 4 (83);ID 5 (E4);ID 6 (45);ID 7 (C6);"
+           "ID 8 (67);ID 9 (48);ID 10 (E9);ID 11 (6A);ID 12 (CB);ID 13 (AC);ID 14 (0D);"
+           "ID 15 (8E);ID 16 (2F);ID 17 (D0);ID 18 (71);ID 19 (F2);ID 20 (53);ID 21 (34);"
+           "ID 22 (95);ID 23 (16);ID 24 (B7);ID 25 (98);ID 26 (39);ID 27 (BA);ID 28 (1B)";
+}
+
+const char* sportSourceOptions() { return "1+2;3+4;5+6;7+8;9+10;11+12;13+14;15+16"; }
+
+uint8_t sportSourceBase(uint8_t index) {
+    return index < SPORT_SRC_COUNT ? (uint8_t)(1 + 2 * index) : 1;
+}
+
+uint8_t sportSourceClamp(int raw) {
+    return (raw >= 0 && raw < SPORT_SRC_COUNT) ? (uint8_t)raw : 0;
+}

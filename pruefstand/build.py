@@ -50,6 +50,19 @@ def raw_string(text, var):
 
 
 RC_ROLE_BAUD_CACHE = {}
+RC_SPORT_CACHE = {}
+
+
+def opt_return(text, fname):
+    """Rueckgabe-String von  const char* fname() { return "a" "b"; }  (verkettete Literale)"""
+    m = re.search(re.escape(fname) + r'\(\)\s*\{\s*return\s*((?:"[^"]*"\s*)+);', text)
+    return ''.join(re.findall(r'"([^"]*)"', m.group(1))) if m else None
+
+
+def sport_over(rc):
+    """RC_Common 1.6.0: S.Port-Listen fuer Lua/API (leer bei aelteren Kopien)"""
+    sp = RC_SPORT_CACHE.get(rc) or {}
+    return {k + '()': v for k, v in sp.items() if k in ('sportPollOptions', 'sportSourceOptions')}
 
 
 def rc_common_js(rc):
@@ -74,8 +87,18 @@ def rc_common_js(rc):
         rb.append(auto if v == 'UART_BAUD_AUTO' else int(v))
     RC_ROLE_BAUD_CACHE[rc] = rb
     head = ("var RC_COMMON_VERSION='%s';var RC_ROLES='%s';var RC_BAUDS='%s';var RC_BAUD_AUTO=%d;"
-            "var RC_BAUD_VALUES=[%s];var RC_ROLE_BAUD=[%s];\n") % (
+            "var RC_BAUD_VALUES=[%s];var RC_ROLE_BAUD=[%s];") % (
         ver, roles, bauds, auto, ','.join(map(str, blist)), ','.join(map(str, rb)))
+    # RC_Common 1.6.0: S.Port Physical IDs und Zellen-Quelle
+    ids = opt_return(ur, 'sportPollOptions')
+    src = opt_return(ur, 'sportSourceOptions')
+    pm = re.search(r'SPORT_POLL_BYTES\[[^\]]*\]\s*=\s*\{([^}]*)\}', ur)
+    if ids and src and pm:
+        polls = [int(x, 16) for x in re.findall(r'0x[0-9A-Fa-f]+', pm.group(1))]
+        RC_SPORT_CACHE[rc] = {'sportPollOptions': ids, 'sportSourceOptions': src}
+        head += "var RC_SPORT_IDS='%s';var RC_SPORT_POLL=[%s];var RC_SPORT_SRC='%s';" % (
+            ids, ','.join(map(str, polls)), src)
+    head += "\n"
     return head + js, ver, roles, bauds
 
 
@@ -122,6 +145,7 @@ def build_firmware(fw):
             L = fw['lua']
             files = files_of(L['files'], base)
             over = {'uartRoleOptions()': roles, 'uartBaudOptions()': bauds}
+            over.update(sport_over(rc))
             over.update(L.get('overrides', {}))
             over.update(var.get('overrides', {}))
             menu, env = parse_menu(files, L.get('entry', 'buildLuaMenu'), var.get('defines', {}), over)
@@ -176,6 +200,7 @@ def build_firmware(fw):
             over = {'uartRoleOptions()': roles, 'uartBaudOptions()': bauds,
                     'uartRoleDefaultBaud()': RC_ROLE_BAUD_CACHE.get(rc, []), 'webJsonEscape()': None}
             over.pop('webJsonEscape()')
+            over.update(sport_over(rc))
             over.update(fw.get('api_overrides', {}))
             over.update(var.get('overrides', {}))
             v['api'] = {}

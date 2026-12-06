@@ -82,6 +82,13 @@ function rcFillSelect(sel,options,value){
   options.split(';').forEach(function(t,i){var o=document.createElement('option');o.value=i;o.textContent=t;sel.appendChild(o);});
   if(value!==undefined&&value!==null)sel.value=String(value);
 }
+// 1.6.0: S.Port Physical ID als Dropdown, value = Poll-Byte (Zahl)
+function rcFillSportId(sel,poll){
+  if(!sel)return;
+  sel.innerHTML='';
+  RC_SPORT_IDS.split(';').forEach(function(t,i){var o=document.createElement('option');o.value=RC_SPORT_POLL[i];o.textContent=t;sel.appendChild(o);});
+  if(poll!==undefined&&poll!==null)sel.value=String(poll);
+}
 function rcRoleName(r){return RC_ROLES.split(';')[r]||RC_ROLES.split(';')[0];}
 function rcRoleDefaultBaud(r){return RC_ROLE_BAUD[r]||0;}
 // Baudraten-Dropdown: Werte aus RC_BAUD_VALUES (Eintrag 0 = "Auto"), ein
@@ -175,7 +182,13 @@ static void sendCommonJs() {
     for (uint8_t i = 0; i < UART_BAUD_COUNT; i++) { if (i) head += ','; head += String(UART_BAUD_LIST[i]); }
     head += "];var RC_ROLE_BAUD=[";
     for (uint8_t r = 0; r < UROLE_COUNT; r++) { if (r) head += ','; head += String(uartRoleDefaultBaud(r)); }
-    head += "];\n";
+    head += "];var RC_SPORT_IDS='";              // 1.6.0: S.Port Physical IDs
+    head += sportPollOptions();
+    head += "';var RC_SPORT_POLL=[";
+    for (uint8_t i = 0; i < SPORT_ID_COUNT; i++) { if (i) head += ','; head += String(sportPollFromIndex(i)); }
+    head += "];var RC_SPORT_SRC='";
+    head += sportSourceOptions();
+    head += "';\n";
     otaServer->sendHeader("Cache-Control", "max-age=300");
     otaServer->setContentLength(head.length() + strlen_P(RC_COMMON_JS));
     otaServer->send(200, "application/javascript", "");

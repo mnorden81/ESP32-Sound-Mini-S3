@@ -87,7 +87,7 @@
 #include "mem_info.h"
 #include "sound_map.h"
 
-uint16_t Version = 17; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
+uint16_t Version = 18; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
 char versionString[6];
 // Port C (GPS) kann beim Mini nicht mit Port A kollidieren (CRSF-only). Die
 // Variable bleibt, weil die Weboberflaeche sie im Debug-JSON meldet.
@@ -223,13 +223,16 @@ void handleSound(uint8_t idx, XT_Wav_Class* snd);
 //  43: Folder Sound-Zuordnung {44..46}: Platz (nicht gespeichert), Datei, Groesse
 //  47: Folder Funk {48..54}: 48 Betrieb, 49 Kennung, 50 Kanal, 51 Leistung,
 //      52 Kanaele alle (Zentrale), 53 Rueckkanal (Teilnehmer), 54 Info Verbindung
+//  v0.18 im Ordner Einstellungen: 55 LiPo Sensor 1, 56 LiPo Sensor 2,
+//      57 LiPo Quelle (nur sichtbar, wenn Port B oder C S.Port ist)
 static constexpr uint8_t SOUNDS_FI        = 15;
 static constexpr uint8_t SETTINGS_FI      = 23;
 static constexpr uint8_t DEVNAME_FI       = 37;
 static constexpr uint8_t MEMORY_FI        = 38;
 static constexpr uint8_t SOUNDMAP_FI      = 43;
 static constexpr uint8_t FUNK_FI          = 47;
-static constexpr uint8_t CRSF_PARAM_COUNT = 54;
+static constexpr uint8_t LIPO_FI          = 55;   // v0.18
+static constexpr uint8_t CRSF_PARAM_COUNT = 57;
 
 // ── CRSF-Geraeteadresse + Ping-Slot aus der WM-Adresse (Wilhelm-Meier-Schema) ──
 // Adresse = 0xC0 + WM-Adresse, Slot = WM-Adresse * 2. Die Ping-Antwort wird
@@ -540,6 +543,18 @@ static uint8_t luaGetWifiAlways(uint8_t)            { return config.WifiAlwaysOn
 static void    luaSetWifiAlways(uint8_t, uint8_t v) { config.WifiAlwaysOn = v; markDirty(); }
 static uint8_t luaGetLedRgb(uint8_t)                { return config.LedRgb ? 0 : 1; }   // v0.13
 static void    luaSetLedRgb(uint8_t, uint8_t v)     { config.LedRgb = (v == 0); markDirty(); }
+// v0.18: S.Port-Sensoren (RC_Common 1.6.0), wirken sofort
+static uint8_t luaGetSportId(uint8_t a)             { uint8_t x = sportPollToIndex(config.sport_poll_id[a]); return x < SPORT_ID_COUNT ? x : 1; }
+static void    luaSetSportId(uint8_t a, uint8_t v)  { config.sport_poll_id[a] = sportPollFromIndex(v); markDirty(); }
+static uint8_t luaGetSportSrc(uint8_t)              { return config.sport_src; }
+static void    luaSetSportSrc(uint8_t, uint8_t v)   { config.sport_src = sportSourceClamp(v); markDirty(); }
+static void    luaViewSport(uint8_t, LuaView& v, char*) {
+    bool on = uartRoleClamp(config.PortB_Role) == UROLE_SPORT;
+#if HAS_PORT_C
+    if (uartRoleClamp(config.PortC_Role) == UROLE_SPORT) on = true;
+#endif
+    if (!on) v.hidden = true;
+}
 
 // ── Sound-Zuordnung (v0.12, Felder 58-61) ───────────────────────────────
 // "Platz" waehlt nur aus, welcher Platz gerade bearbeitet wird (nicht
@@ -723,7 +738,12 @@ static void buildLuaMenu() {
     m.select(F + 5, F, "Kanaele alle (Neustart)", FUNK_RATE_OPTIONS, luaGetFunk, luaSetFunk, 3)->view = luaViewFunkRate;
     m.select(F + 6, F, "Rueckkanal (Neustart)", "Aus;An", luaGetFunk, luaSetFunk, 4)->view = luaViewFunkBack;
     m.info(F + 7, F, "Verbindung", "")->view = luaViewFunkInfo;
-    static_assert(FUNK_FI + 7 == CRSF_PARAM_COUNT, "CRSF-Feld-IDs passen nicht zu buildLuaMenu()");
+    // v0.18: LiPo-Sensoren im Ordner Einstellungen (hinter Port B/C)
+    m.select(LIPO_FI,     E, "LiPo Sensor 1", sportPollOptions(), luaGetSportId, luaSetSportId, 0)->view = luaViewSport;
+    m.select(LIPO_FI + 1, E, "LiPo Sensor 2", sportPollOptions(), luaGetSportId, luaSetSportId, 1)->view = luaViewSport;
+    m.select(LIPO_FI + 2, E, "LiPo Quelle", sportSourceOptions(), luaGetSportSrc, luaSetSportSrc)->view = luaViewSport;
+    static_assert(FUNK_FI + 7 + 1 == LIPO_FI, "LiPo-Felder direkt hinter Funk");
+    static_assert(LIPO_FI + 2 == CRSF_PARAM_COUNT, "CRSF-Feld-IDs passen nicht zu buildLuaMenu()");
 }
 
 // WLAN-Taste: wartet nach dem Start WIFI_BUTTON_WINDOW_MS auf einen
@@ -839,6 +859,7 @@ void setup() {
     // Router der Modulkette, S.Port = LiPo-Sensoren, GPS, Raw = UART offen.
     // S.Port/GPS/Raw doppelt gewaehlt -> Port C bleibt aus.
     sportLipoUsePollIds(config.sport_poll_id);
+    sportLipoUseSourceIndex(&config.sport_src);   // v0.18
     uartPorts[0].role = PortB_Role_boot; uartPorts[0].baud = PortB_Baud_boot;
     uartPorts[1].role = PortC_Role_boot; uartPorts[1].baud = PortC_Baud_boot;
     uartPortsBegin(uartPorts, 2, crsf, true);

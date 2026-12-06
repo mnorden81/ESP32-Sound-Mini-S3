@@ -24,12 +24,18 @@
 
 #ifdef ARDUINO   // nur Firmware, nicht in den Host-Tests
 #include "sport_lipo.h"
+#include "uart_roles.h"
 #include "CRSF_ESP32/crsf_esp32.h"
 
 // Poll-IDs: Werkseinstellung, oder die des Projekts (sportLipoUsePollIds())
 static const uint8_t SPORT_DEFAULT_POLL_IDS[2] = {0xA1, 0x22};
 static const uint8_t* sportPollIds = SPORT_DEFAULT_POLL_IDS;
 void sportLipoUsePollIds(const uint8_t* ids2) { sportPollIds = ids2 ? ids2 : SPORT_DEFAULT_POLL_IDS; }
+
+// Zellen-Quelle (RC_Common 1.6.0): Index des Projekts, ohne Aufruf 0 = Quelle 1+2
+static const uint8_t SPORT_DEFAULT_SRC = 0;
+static const uint8_t* sportSrcIndex = &SPORT_DEFAULT_SRC;
+void sportLipoUseSourceIndex(const uint8_t* index) { sportSrcIndex = index ? index : &SPORT_DEFAULT_SRC; }
 
 // Zugriff auf den CRSF-Instanz aus dem Hauptsketch
 
@@ -400,7 +406,7 @@ void sportSendCellsTelemetry(CRSF& crsf, uint8_t sensorIdx) {
     const LipoSensorData& s = lipoSensor[sensorIdx];
     if (!s.online || s.cellCount == 0) return;
 
-    uint8_t srcId = sensorIdx + 1;
+    uint8_t srcId = sportSourceBase(*sportSrcIndex) + sensorIdx;
 
     int32_t mv[SPORT_MAX_CELLS];
     for (uint8_t i = 0; i < s.cellCount; i++)
