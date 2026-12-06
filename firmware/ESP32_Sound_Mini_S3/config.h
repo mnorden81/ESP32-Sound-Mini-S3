@@ -71,6 +71,7 @@ struct ConfigData {
     uint32_t PortC_Baud;        // Baudrate Port C
 
     uint8_t sport_poll_id[2];    // S.Port Physical Poll-ID Sensor 1+2 (z.B. 0xA1, 0x22)
+    uint8_t sport_src;           // v0.18: Index Zellen-Quelle (0 = Quelle 1+2), NVS "spsrc"
 
     char WiFi_SSID[32];
     char WiFi_Password[64];

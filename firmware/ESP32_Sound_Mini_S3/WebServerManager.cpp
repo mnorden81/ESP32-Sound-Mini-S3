@@ -620,14 +620,19 @@ select.miss{border-color:var(--red)}
     <div class="card-title">Sensor Adresse (Poll-ID)</div>
     <div class="row" style="margin-bottom:4px">
       <span class="lbl">Sensor 1 (Pack 1)</span>
-      <input type="text" id="pid0" maxlength="2" style="width:80px;font-family:var(--mono);text-transform:uppercase">
+      <select id="pid0" style="width:auto"></select>
     </div>
-    <div style="font-size:11px;color:var(--sub);margin-bottom:10px">Werkseinstellung: A1 (Physical ID 0x02)</div>
+    <div style="font-size:11px;color:var(--sub);margin-bottom:10px">Werkseinstellung: ID 2 (A1), so kommt der FLVSS ab Werk</div>
     <div class="row" style="margin-bottom:4px">
       <span class="lbl">Sensor 2 (Pack 2)</span>
-      <input type="text" id="pid1" maxlength="2" style="width:80px;font-family:var(--mono);text-transform:uppercase">
+      <select id="pid1" style="width:auto"></select>
     </div>
-    <div style="font-size:11px;color:var(--sub);margin-bottom:10px">Werkseinstellung: 22 (Physical ID 0x03)</div>
+    <div style="font-size:11px;color:var(--sub);margin-bottom:10px">Werkseinstellung: ID 3 (22). Zweiten Sensor am selben Kabel auf diese ID umstellen</div>
+    <div class="row" style="margin-bottom:4px">
+      <span class="lbl">LiPo Quelle</span>
+      <select id="psrc" style="width:auto"></select>
+    </div>
+    <div style="font-size:11px;color:var(--sub);margin-bottom:10px">Nummer der Zellspannungen im Sender (Sensor 1 und 2). Haben mehrere Module LiPo-Sensoren, jedem Modul eine eigene Quelle geben. Wirkt sofort.</div>
     <button class="btn btn-p" onclick="saveLipo()">Speichern</button>
   </div>
   <div class="card">
@@ -978,7 +983,8 @@ function loadConfig(){
     sv('w-auto-timeout', w.auto_timeout);
     onWifiAlwaysOnChange();
     var sp=cfg.sport;
-    sv('pid0',sp.poll_id0); sv('pid1',sp.poll_id1);
+    fillPid('pid0',sp.poll_id0); fillPid('pid1',sp.poll_id1);
+    rcFillSelect(document.getElementById('psrc'),RC_SPORT_SRC,sp.sport_src||0);
   });
 }
 
@@ -1530,7 +1536,7 @@ function importConfigRun(data){
     portc_baud:s.portc_baud,
     portc_gps:(s.portc_role===undefined&&s.portc_mode===undefined?s.portc_gps:undefined),
     ssid:w.ssid, pass:w.pass, ip:w.ip, device:w.device,
-    poll_id0:sp.poll_id0, poll_id1:sp.poll_id1,
+    poll_id0:sp.poll_id0, poll_id1:sp.poll_id1, sport_src:sp.sport_src,
     funk_mode:(data.funk||{}).mode, funk_id:(data.funk||{}).id, funk_ch:(data.funk||{}).ch,
     funk_pwr:(data.funk||{}).pwr, funk_rate:(data.funk||{}).rate,
     funk_back:((data.funk||{}).back===undefined?undefined:((data.funk||{}).back?1:0))
@@ -1676,8 +1682,16 @@ function renderWifiLiveStatus(){
   if(st) st.textContent = active ? 'Ein' : 'Aus';
   if(btn) btn.textContent = active ? 'WLAN jetzt ausschalten' : 'WLAN jetzt einschalten';
 }
+// S.Port Physical ID als Auswahl (Liste aus /rc_common.js), Wert = Poll-Byte hex
+function fillPid(id,cur){
+  var el=document.getElementById(id); if(!el) return;
+  el.innerHTML='';
+  RC_SPORT_IDS.split(';').forEach(function(t,i){var o=document.createElement('option');
+    o.value=('0'+RC_SPORT_POLL[i].toString(16).toUpperCase()).slice(-2);o.textContent=t;el.appendChild(o);});
+  el.value=String(cur||'A1').toUpperCase();
+}
 function saveLipo(){
-  var d={ poll_id0:gv('pid0'), poll_id1:gv('pid1') };
+  var d={ poll_id0:gv('pid0'), poll_id1:gv('pid1'), sport_src:parseInt(gv('psrc'),10)||0 };
   xpost('/api/config',d,function(r){
     try{var p=JSON.parse(r);if(p.ok){
       if(cfg.sport) cfg.sport=Object.assign(cfg.sport,d);
@@ -2030,6 +2044,8 @@ void WebServerManager::handleApiConfigPost() {
     if (jsonGetStr(body, "poll_id1", tmp, sizeof(tmp)))
       { config.sport_poll_id[1]=(uint8_t)strtol(tmp,nullptr,16); changed=true; }
   }
+  // v0.18: Zellen-Quelle (Index 0..7, RC_Common sportSourceOptions())
+  if (jsonGetInt(body, "sport_src", v)) { config.sport_src = sportSourceClamp(v); changed=true; }
 
   // v7.16: nur noch markDirty() statt eines sofortigen, blockierenden
   // saveConfigForce() hier im HTTP-Handler - der eigentliche NVS-Schreib-
@@ -2107,7 +2123,7 @@ String WebServerManager::buildConfigJson() {
   char p0[4], p1[4];
   snprintf(p0, sizeof(p0), "%02X", config.sport_poll_id[0]);
   snprintf(p1, sizeof(p1), "%02X", config.sport_poll_id[1]);
-  j += "\"sport\":{\"poll_id0\":\"" + String(p0) + "\",\"poll_id1\":\"" + String(p1) + "\"},";
+  j += "\"sport\":{\"poll_id0\":\"" + String(p0) + "\",\"poll_id1\":\"" + String(p1) + "\",\"sport_src\":" + String(config.sport_src) + "},";
 
   // WiFi
   j += "\"wifi\":{";

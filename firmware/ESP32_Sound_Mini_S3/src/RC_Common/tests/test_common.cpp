@@ -371,8 +371,47 @@ void test_backup_prune_per_kind() {
     TEST_ASSERT_EQUAL_INT(-1, cfgBackupPruneIndex(names, 5, true, 1));
     TEST_ASSERT_EQUAL_INT(2, cfgBackupPruneIndex(names, 5, true, 0));
 }
+void test_sport_poll_ids() {
+    TEST_ASSERT_EQUAL_UINT8(SPORT_ID_COUNT, LuaMenu::optionCount(sportPollOptions()));
+    TEST_ASSERT_EQUAL_UINT8(1, sportPollToIndex(0xA1));
+    TEST_ASSERT_EQUAL_UINT8(2, sportPollToIndex(0x22));
+    TEST_ASSERT_EQUAL_UINT8(0xFF, sportPollToIndex(0x7E));
+    TEST_ASSERT_EQUAL_HEX8(0x1B, sportPollFromIndex(27));
+    TEST_ASSERT_EQUAL_HEX8(0xA1, sportPollFromIndex(99));
+    // Paritaet: jedes Poll-Byte traegt seine ID in Bit 0-4, alle verschieden
+    for (uint8_t i = 0; i < SPORT_ID_COUNT; i++) {
+        TEST_ASSERT_EQUAL_UINT8(i, sportPollFromIndex(i) & 0x1F);
+        TEST_ASSERT_EQUAL_UINT8(i, sportPollToIndex(sportPollFromIndex(i)));
+        uint8_t b = sportPollFromIndex(i), id = b & 0x1F;
+        // FrSky: Bit5 = ID0^ID1^ID2, Bit6 = ID2^ID3^ID4, Bit7 = ID0^ID2^ID4
+        uint8_t p5 = ((id >> 0) ^ (id >> 1) ^ (id >> 2)) & 1;
+        uint8_t p6 = ((id >> 2) ^ (id >> 3) ^ (id >> 4)) & 1;
+        uint8_t p7 = ((id >> 0) ^ (id >> 2) ^ (id >> 4)) & 1;
+        TEST_ASSERT_EQUAL_HEX8(b, id | (p5 << 5) | (p6 << 6) | (p7 << 7));
+    }
+    // Text "ID n (XX)" passt zum Poll-Byte
+    char buf[400]; strncpy(buf, sportPollOptions(), sizeof(buf) - 1); buf[sizeof(buf) - 1] = 0;
+    uint8_t n = 0;
+    for (char* t = strtok(buf, ";"); t; t = strtok(nullptr, ";"), n++) {
+        char want[16]; snprintf(want, sizeof(want), "ID %u (%02X)", n + 1, sportPollFromIndex(n));
+        TEST_ASSERT_EQUAL_STRING(want, t);
+    }
+}
+
+void test_sport_source() {
+    TEST_ASSERT_EQUAL_UINT8(SPORT_SRC_COUNT, LuaMenu::optionCount(sportSourceOptions()));
+    TEST_ASSERT_EQUAL_UINT8(1, sportSourceBase(0));
+    TEST_ASSERT_EQUAL_UINT8(15, sportSourceBase(7));
+    TEST_ASSERT_EQUAL_UINT8(1, sportSourceBase(8));
+    TEST_ASSERT_EQUAL_UINT8(0, sportSourceClamp(-1));
+    TEST_ASSERT_EQUAL_UINT8(0, sportSourceClamp(8));
+    TEST_ASSERT_EQUAL_UINT8(7, sportSourceClamp(7));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_sport_poll_ids);
+    RUN_TEST(test_sport_source);
     RUN_TEST(test_role_names_and_options);
     RUN_TEST(test_role_clamp_and_baud);
     RUN_TEST(test_role_duplicate_resolution);

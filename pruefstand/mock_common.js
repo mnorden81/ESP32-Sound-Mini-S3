@@ -319,5 +319,16 @@ PST.soundCore = function (o) {
       luaShowMapSize: function (it, v) { var f = C.sound_files[SLOTS[mapSlot]]; v.text = !f ? '-' : (fsize(f) ? Math.ceil(fsize(f) / 1024) + ' KB' : 'Datei fehlt'); v.max = 0; }
     }
   };
+  // RC_Common 1.6.0: LiPo-Sensoren (Physical ID als Index 0..27, Zellen-Quelle).
+  // o.sportSel(): ein Port hat gerade die Rolle S.Port (ohne Neustart)
+  var SP_POLL = [0x00, 0xA1, 0x22, 0x83, 0xE4, 0x45, 0xC6, 0x67, 0x48, 0xE9, 0x6A, 0xCB, 0xAC, 0x0D,
+    0x8E, 0x2F, 0xD0, 0x71, 0xF2, 0x53, 0x34, 0x95, 0x16, 0xB7, 0x98, 0x39, 0xBA, 0x1B];
+  function spObj() { if (!C.sport) C.sport = { poll_id0: 'A1', poll_id1: '22', sport_src: 0 }; return C.sport; }
+  function hex2(n) { return ('0' + n.toString(16).toUpperCase()).slice(-2); }
+  S.lua.get.luaGetSportId = function (a) { var x = SP_POLL.indexOf(parseInt(spObj()['poll_id' + a] || 'A1', 16)); return x < 0 ? 1 : x; };
+  S.lua.set.luaSetSportId = function (a, v) { spObj()['poll_id' + a] = hex2(SP_POLL[v] != null ? SP_POLL[v] : 0xA1); };
+  S.lua.get.luaGetSportSrc = function () { return spObj().sport_src || 0; };
+  S.lua.set.luaSetSportSrc = function (a, v) { spObj().sport_src = v; };
+  S.lua.views.luaViewSport = function (it, v) { if (!(o.sportSel ? o.sportSel() : (o.sport && o.sport()))) v.hidden = true; };
   return S;
 };

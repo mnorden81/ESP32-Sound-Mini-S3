@@ -12,7 +12,8 @@ PST.register('mock_sound', function (variant, ctx) {
   var boot = { funk: C.funk.mode, portb: C.settings.portb_role, portc: C.settings.portc_role };
   var apActive = true, ledGrb = K.STATUS_LED_RGB_DEFAULT ? 0 : 1;
   var snd = PST.soundCore({ C: C, store: 'Flash', total: C.settings.storage_total, version: C.version,
-    sport: function () { return boot.portb === 2 || boot.portc === 2; } });
+    sport: function () { return boot.portb === 2 || boot.portc === 2; },
+    sportSel: function () { return C.settings.portb_role === 2 || (!!K.HAS_PORT_C && C.settings.portc_role === 2); } });
   var common = PST.common({
     name: function () { return C.wifi.device; }, addr: function () { return C.settings.modul_adr; },
     funkRole: function () { return boot.funk === 1 ? 'Zentrale' : (boot.funk === 2 ? 'Teilnehmer' : null); },

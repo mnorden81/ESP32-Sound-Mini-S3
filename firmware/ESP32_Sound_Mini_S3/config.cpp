@@ -44,6 +44,7 @@ void Reset_all() {
     for (int i = 1; i < RCSOUND_NUM_GROUPS; i++) config.EK_Gruppen_Adresse[i] = 255;
     config.sport_poll_id[0]       = 0xA1;   // Physical ID 0x02 (Werkseinstellung Sensor 1)
     config.sport_poll_id[1]       = 0x22;   // Physical ID 0x03 (Sensor 2 umprogrammiert)
+    config.sport_src              = 0;      // v0.18: Quelle 1+2
     // Port B und Port C starten deaktiviert; PortB_Baud bekommt trotzdem einen
     // sinnvollen Platzhalter fuer ein spaeteres Umschalten auf CRSF.
     config.PortB_Role             = UROLE_OFF;
@@ -151,6 +152,7 @@ void loadConfig() {
     funkConfigLoad(p, config.Funk);
     config.sport_poll_id[0]       = (uint8_t)p.getInt("spid0", 0xA1);
     config.sport_poll_id[1]       = (uint8_t)p.getInt("spid1", 0x22);
+    config.sport_src              = sportSourceClamp(p.getInt("spsrc", 0));   // v0.18
     // WLAN, Modul-Adresse, Port B/C: gemeinsame Schluessel (RC_Common).
     // Fehlen sie, werden einmalig die alten (pbmode/pcmode/pcgps, pbbaud,
     // pcbaud, ...) umgerechnet und beim naechsten Speichern unter den neuen
@@ -201,6 +203,7 @@ void saveConfigForce() {
     funkConfigSave(p, config.Funk);
     p.putInt("spid0",(int)config.sport_poll_id[0]);
     p.putInt("spid1",(int)config.sport_poll_id[1]);
+    p.putInt("spsrc",(int)config.sport_src);   // v0.18
     // WLAN, Modul-Adresse, Port B/C unter den gemeinsamen Schluesseln
     RcCommonSettings cs;
     configToCommon(cs);

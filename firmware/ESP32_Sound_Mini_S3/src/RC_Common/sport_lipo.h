@@ -24,9 +24,14 @@
  *   Leitung nur nach HIGH ziehen. Ohne Widerstand haengt die Leitung
  *   zwischen den Telegrammen offen.
  *
- * Sensor Poll-IDs (Werkseinstellung, je nach Projekt im Web aenderbar):
- *   Sensor 1 (Pack 1): Physical ID 1 (EdgeTX) → Poll-Byte 0xA1
- *   Sensor 2 (Pack 2): Physical ID 2 (EdgeTX) → Poll-Byte 0x22
+ * Sensor Poll-IDs (Werkseinstellung, im Projekt per Lua/Web aenderbar,
+ * Liste siehe sportPollOptions() in uart_roles.h):
+ *   Sensor 1 (Pack 1): Physical ID 2 → Poll-Byte 0xA1 (FLVSS ab Werk)
+ *   Sensor 2 (Pack 2): Physical ID 3 → Poll-Byte 0x22 (umprogrammieren)
+ *
+ * CRSF-Telemetrie: Frame 0x0E, Quelle sportSourceBase(Index) fuer Sensor 1
+ * und +1 fuer Sensor 2 (Werkseinstellung 1+2). Mehrere Module mit LiPo-
+ * Sensoren brauchen verschiedene Quellen (sportLipoUseSourceIndex()).
  *
  * ⚠ 12S Hinweis: Bei 2×6S in Reihe darf GND NUR am ersten Sensor
  *   angeschlossen werden. Am zweiten Sensor entsteht sonst ein Kurzschluss!
@@ -44,9 +49,7 @@ class CRSF;
 #define SPORT_NUM_SENSORS  2     // Pack 1 + Pack 2
 
 // Physical Poll-Bytes kommen aus dem Projekt (sportLipoUsePollIds()).
-// Standardwerte (Werkseinstellung):
-//   Sensor 1: Physical ID 0x02 → Poll-Byte 0xA1
-//   Sensor 2: Physical ID 0x03 → Poll-Byte 0x22
+// Standardwerte (Werkseinstellung): Sensor 1 0xA1 (ID 2), Sensor 2 0x22 (ID 3)
 
 // ── Protokoll-Konstanten ──────────────────────────────────────────────
 #define SPORT_START_BYTE   0x7E
@@ -88,6 +91,9 @@ void    sportLipoInit(HardwareSerial* serial, uint8_t rxPin, uint8_t txPin, uint
 // Zeiger auf die zwei Poll-IDs des Projekts (werden live gelesen, Aenderung
 // im Web wirkt sofort). Ohne Aufruf gelten 0xA1/0x22.
 void    sportLipoUsePollIds(const uint8_t* ids2);
+// Zeiger auf den Index der Zellen-Quelle (0..7, sportSourceBase() in
+// uart_roles.h), wird live gelesen. Ohne Aufruf: Quelle 1+2.
+void    sportLipoUseSourceIndex(const uint8_t* index);
 void    sportLipoUpdate();              // Non-blocking, in loop() aufrufen
 bool    sportLipoIsActive();            // true = UART initialisiert (ein Port hat die Rolle S.Port)
 
