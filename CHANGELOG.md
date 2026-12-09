@@ -8,6 +8,7 @@ Die Version wird bei jeder Änderung erhöht, weil sie als CRSF „Parameter Ver
 - Vorher legt das Modul eine Rückhol-Kopie der Einstellungen an (zweiter NVS-Bereich). „Letzten Reset rückgängig“ / Lua „Reset rueckgaengig“ spielt sie zurück und startet neu.
 - Auslöser: Web-Tab „Einstellungen“, Karte „Werkseinstellung“ (Bestätigung auf der Seite, ersetzt den alten Knopf im Tab Motor); Lua-Ordner „Werkseinstellung“ (Felder 58–61, „Sicher?“ und innerhalb von 10 s „JA, jetzt“); BOOT-Taste im Betrieb 10–15 s halten und loslassen (LED blinkt rot, ab 10 s Dauer-Rot, über 15 s = Abbruch).
 - BOOT-Taste im Betrieb: WLAN jetzt mit 2–5 s halten und **loslassen** (vorher nach 2 s ohne Loslassen).
+- Platz im Flash: Die Weboberfläche im Programm ist ohne Kommentare und Einrückungen gespeichert (rund 16 KB kleiner). Beim C3 mit esp32-Core 3.3.12 war das Programm sonst zu groß (vorher schon 99,8 % belegt).
 - Gilt für S3 und C3. Noch nicht auf Hardware getestet.
 
 ## v0.18 (RC_Common 1.6.0)
