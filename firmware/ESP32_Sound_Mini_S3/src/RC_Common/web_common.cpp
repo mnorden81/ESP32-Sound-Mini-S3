@@ -174,7 +174,8 @@ function rcBackupFill(sel,files){
 }
 // 1.7.0: Werkseinstellung (factory_reset.h). el = leeres <div>, o = {items:
 // ['Ausgaenge ...',...], keep:'Platine, Flash-Backups', btn:'Klasse rot',
-// btn2:'Klasse normal'}. Holt den Zustand von /api/factory.
+// btn2:'Klasse normal', pass:'WLAN-Passwort nach dem Reset' (Vorgabe 123456789)}.
+// Holt den Zustand von /api/factory.
 function rcFactoryCard(el,o){
   o=o||{};var b1=o.btn||'btn btn-danger',b2=o.btn2||'btn';
   function h(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
@@ -195,7 +196,7 @@ function rcFactoryCard(el,o){
   function state(){return fetch('/api/factory').then(function(r){return r.json();}).then(function(s){
     ap=s.ap||'';q('undo').disabled=!s.undo;q('sl').style.display=s.sounds?'flex':'none';}).catch(function(){});}
   function done(t){q('dlg').style.display='none';q('open').disabled=true;q('undo').disabled=true;
-    q('st').textContent=t+' Das Modul startet neu.'+(ap?' WLAN danach wieder "'+ap+'", Passwort 123456789, Adresse 192.168.1.1.':'');}
+    q('st').textContent=t+' Das Modul startet neu.'+(ap?' WLAN danach wieder "'+ap+'", Passwort '+(o.pass||'123456789')+', Adresse 192.168.1.1.':'');}
   q('open').onclick=function(){q('dlg').style.display='block';};
   q('no').onclick=function(){q('dlg').style.display='none';};
   q('snd').onchange=function(){q('sw').style.display=q('snd').checked?'block':'none';};
