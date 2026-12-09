@@ -40,6 +40,14 @@ PST.register('mock_sound', function (variant, ctx) {
     if (boot.portb === 3 || boot.portc === 3) d.gps = { active: 1, speed: 12.4, sats: 9, fix: 1, baud: 9600, auto: 1, locked: 1, pinConflict: 0 };
     return d;
   }
+  // v0.19: Werkseinstellung mit Rueckhol-Kopie (NVS "soundmini"), Sounds nur mit Haken.
+  // Die Rueckhol-Kopie holt nur Einstellungen zurueck, keine geloeschten Dateien.
+  var C0 = PST.copy(C), led0 = ledGrb;
+  var factory = PST.factory({ ap: 'Sound-Mini', sounds: true,
+    save: function () { return { c: PST.copy(C), led: ledGrb }; },
+    load: function (x) { PST.assign(C, x.c); ledGrb = x.led; },
+    reset: function () { var v = C.version, t = C.settings.storage_total; PST.assign(C, C0); C.version = v; C.settings.storage_total = t; ledGrb = led0; },
+    wipeSounds: function () { snd.setFiles([]); } });
   var routes = PST.merge({}, snd.routes);
   PST.merge(routes, {
     'GET /api/config': function () { C.settings.storage_used = snd.used(); C.funk.boot = boot.funk; return PST.json(C); },
@@ -54,7 +62,7 @@ PST.register('mock_sound', function (variant, ctx) {
     '/api/wifi_enable': function (q, b) { var d = PST.parseBody(b); apActive = d.on === true || d.on === 1 || d.on === '1' || d.on === 'true'; return PST.json({ ok: true, on: apActive }); }
   });
   function handle(m, path, q, b) {
-    var r = common.handle(m, path, q, b); if (r) return r;
+    var r = factory.handle(m, path, q) || common.handle(m, path, q, b); if (r) return r;
     var h = routes[m + ' ' + path] || routes[path];
     if (h) return h(q, b, m);
     return M.handle(m, path, q, b);
@@ -65,7 +73,7 @@ PST.register('mock_sound', function (variant, ctx) {
     get pwr() { return C.funk.pwr; }, set pwr(v) { C.funk.pwr = v; }, get rate() { return C.funk.rate; }, set rate(v) { C.funk.rate = v; },
     get back() { return !!C.funk.back; }, set back(v) { C.funk.back = v ? 1 : 0; } };
   var MB = 1048576;
-  var lua = PST.mergeLua({ get: {}, set: {}, views: {} }, snd.lua, {
+  var lua = PST.mergeLua({ get: {}, set: {}, views: {} }, snd.lua, factory.lua, {
     get: {
       luaGetModAdr: function () { return C.settings.modul_adr; }, luaGetGroupAdr: function (a) { return C.settings['mkan_adr' + a]; },
       luaGetPortRole: function (a) { return a ? C.settings.portc_role : C.settings.portb_role; },

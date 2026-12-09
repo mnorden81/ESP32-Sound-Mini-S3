@@ -73,7 +73,8 @@ function rcErrText(c){
     update_end:'Datei unvollstaendig oder beschaedigt',
     no_fs:'Kein Flash-Speicher (Partitionsschema mit SPIFFS waehlen)',bad_data:'Keine gueltige Konfiguration',
     too_big:'Konfiguration zu gross',write:'Schreiben in den Flash fehlgeschlagen',
-    bad_name:'Ungueltiger Dateiname',not_found:'Backup nicht gefunden',offline:'Modul nicht erreichbar'};
+    bad_name:'Ungueltiger Dateiname',not_found:'Backup nicht gefunden',offline:'Modul nicht erreichbar',
+    no_undo:'Keine R\u00fcckhol-Kopie vorhanden',busy:'Reset l\u00e4uft bereits'};
   return m[c]||c||'unbekannter Fehler';
 }
 function rcFillSelect(sel,options,value){
@@ -170,6 +171,41 @@ function rcBackupFill(sel,files){
     var o=document.createElement('option');o.value=f.name;o.textContent=rcBackupLabel(f);sel.appendChild(o);
   });
   return sel.options.length;
+}
+// 1.7.0: Werkseinstellung (factory_reset.h). el = leeres <div>, o = {items:
+// ['Ausgaenge ...',...], keep:'Platine, Flash-Backups', btn:'Klasse rot',
+// btn2:'Klasse normal', pass:'WLAN-Passwort nach dem Reset' (Vorgabe 123456789)}.
+// Holt den Zustand von /api/factory.
+function rcFactoryCard(el,o){
+  o=o||{};var b1=o.btn||'btn btn-danger',b2=o.btn2||'btn';
+  function h(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  function post(u){return fetch(u,{method:'POST'}).then(function(r){return r.json();});}
+  el.innerHTML='<button type="button" class="'+b1+'" data-f="open">Zur&uuml;cksetzen &hellip;</button>'+
+   '<div data-f="dlg" style="display:none;border:2px solid #e8251a;border-radius:8px;padding:10px;margin-top:8px">'+
+   '<b>Alles auf Werkseinstellung zur&uuml;cksetzen?</b><ul style="margin:6px 0;padding-left:18px">'+
+   (o.items||[]).map(function(x){return '<li>'+h(x)+'</li>';}).join('')+'</ul>'+
+   (o.keep?'<div style="font-size:12px;margin-bottom:6px">Bleibt erhalten: '+h(o.keep)+'</div>':'')+
+   '<label data-f="sl" style="display:none;margin:6px 0"><input type="checkbox" data-f="snd"> Auch alle Sound-Dateien l&ouml;schen</label>'+
+   '<div data-f="sw" style="display:none;color:#e8251a;font-size:12px">Gel&ouml;schte Sounds holt die R&uuml;ckhol-Kopie nicht zur&uuml;ck.</div>'+
+   '<div style="font-size:12px;margin:6px 0">Vorher legt das Modul eine R&uuml;ckhol-Kopie der Einstellungen an.</div>'+
+   '<button type="button" class="'+b1+'" data-f="yes">Ja, zur&uuml;cksetzen</button> <button type="button" class="'+b2+'" data-f="no">Abbrechen</button></div>'+
+   '<div style="margin-top:8px"><button type="button" class="'+b2+'" data-f="undo" disabled>Letzten Reset r&uuml;ckg&auml;ngig</button></div>'+
+   '<div data-f="st" style="margin-top:6px;font-size:12px"></div>';
+  function q(n){return el.querySelector('[data-f="'+n+'"]');}
+  var ap='';
+  function state(){return fetch('/api/factory').then(function(r){return r.json();}).then(function(s){
+    ap=s.ap||'';q('undo').disabled=!s.undo;q('sl').style.display=s.sounds?'flex':'none';}).catch(function(){});}
+  function done(t){q('dlg').style.display='none';q('open').disabled=true;q('undo').disabled=true;
+    q('st').textContent=t+' Das Modul startet neu.'+(ap?' WLAN danach wieder "'+ap+'", Passwort '+(o.pass||'123456789')+', Adresse 192.168.1.1.':'');}
+  q('open').onclick=function(){q('dlg').style.display='block';};
+  q('no').onclick=function(){q('dlg').style.display='none';};
+  q('snd').onchange=function(){q('sw').style.display=q('snd').checked?'block':'none';};
+  q('yes').onclick=function(){post('/api/factory/reset'+(q('snd').checked?'?sounds=1':'')).then(function(r){
+    if(r.ok)done('Zurückgesetzt.');else q('st').textContent='Fehler: '+rcErrText(r.error);});};
+  q('undo').onclick=function(){post('/api/factory/undo').then(function(r){
+    if(r.ok){q('dlg').style.display='none';q('open').disabled=true;q('undo').disabled=true;q('st').textContent='Einstellungen zurückgeholt. Das Modul startet neu.';}
+    else q('st').textContent='Fehler: '+rcErrText(r.error);});};
+  state();
 }
 )JS";
 

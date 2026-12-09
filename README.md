@@ -166,6 +166,7 @@ Gleiches Schema in allen Modulen (seit v0.13 / RC_Common 1.4.0):
 | gelb Doppelblitz | Port C hat dieselbe Rolle wie Port B (Port C bleibt aus) |
 | violett statt grün/rot | WLAN ist an (Muster bleibt) |
 | blau blinkend (3 s nach dem Start) | jetzt BOOT drücken = WLAN an |
+| BOOT gehalten: blau / rot blinkend / rot | 2–5 s = WLAN loslassen / weiter halten / 10–15 s = jetzt loslassen für Werkseinstellung |
 
 Blinkt die LED rot, obwohl alles verbunden ist, sind Rot und Grün vertauscht: im Lua-Menü Einstellungen → „LED Farbfolge“ umstellen. Vorgabe ist RGB für den S3-Zero, GRB für den C3.
 
@@ -175,9 +176,19 @@ Das Modul öffnet den Access Point „Sound-Mini“ (Passwort `123456789`), Webo
 
 1. **„WLAN dauerhaft an“** (ab Werk EIN): WLAN ist nach jedem Einschalten sofort an. Umschalten im Web-Tab „WiFi“ oder im Lua-Menü (Einstellungen → „WLAN dauerhaft an“), wirkt ab dem nächsten Start.
 2. **BOOT-Taste:** Ist „WLAN dauerhaft an“ aus, blinkt die LED nach dem Einschalten 3 s lang blau. Wer in dieser Zeit kurz die BOOT-Taste des S3-Zero drückt, schaltet das WLAN ein. Die Taste beim Einschalten **nicht** gedrückt halten, sonst startet der ESP im Flash-Modus (dann einfach neu einschalten).
-3. **BOOT-Taste im Betrieb** (ab v0.13): 2 s gedrückt halten schaltet das WLAN an oder aus (wie beim CRSF-Router und den Schaltmodulen).
+3. **BOOT-Taste im Betrieb** (ab v0.13): 2–5 s halten und loslassen schaltet das WLAN an oder aus (wie beim CRSF-Router und den Schaltmodulen). Gezählt wird beim Loslassen (ab v0.19).
 4. **Lua-Menü „WLAN jetzt“** (Einstellungen) oder der Schalter „WLAN jetzt“ in der Weboberfläche: sofort an oder aus, gilt nur bis zum nächsten Ausschalten.
 5. **Auto-WLAN bei Signalverlust:** schaltet das WLAN ein, wenn länger als die eingestellte Zeit kein CRSF-Signal kommt.
+
+## Werkseinstellung (ab v0.19)
+
+Setzt alle Einstellungen zurück: Sound-Zuordnung, Lautstärke, Motor, Adresse, Gruppen, Port B/C, LiPo-Sensoren, WLAN-Name und Passwort, Gerätename, Funk-Kopplung und LED-Farbfolge. Die Sound-Dateien im Flash und die Flash-Backups bleiben, außer man setzt den Haken „Auch alle Sound-Dateien löschen“. Danach startet das Modul neu, WLAN wieder „Sound-Mini“, Passwort `123456789`, http://192.168.1.1.
+
+- **Weboberfläche:** Tab „Einstellungen“ → Karte „Werkseinstellung“ → „Zurücksetzen …“, dann „Ja, zurücksetzen“.
+- **Lua-Menü:** Ordner „Werkseinstellung“ → „Zuruecksetzen“ erst auf „Sicher?“, dann innerhalb von 10 s auf „JA, jetzt“.
+- **BOOT-Taste im Betrieb:** 10–15 s halten (LED blinkt rot, ab 10 s Dauer-Rot) und loslassen. Länger als 15 s = abgebrochen.
+
+Vor dem Reset legt das Modul eine **Rückhol-Kopie** der Einstellungen an. „Letzten Reset rückgängig“ (Web) bzw. „Reset rueckgaengig“ (Lua) holt sie zurück, gelöschte Sound-Dateien aber nicht.
 
 Eine WLAN-Brücke oder ein Jumper ist seit v0.05 nicht mehr nötig, GPIO9 ist frei.
 

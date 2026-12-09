@@ -2,6 +2,15 @@
 
 Die Version wird bei jeder Änderung erhöht, weil sie als CRSF „Parameter Version Number“ an den Sender geht. Ab v0.09 gilt jede Version für S3 und C3. Neueste Version oben.
 
+## v0.19 (RC_Common 1.7.0)
+- **Neu: Werkseinstellung mit Rückhol-Kopie** (gleich in allen Modulen, RC_Common `factory_reset`). Löscht den NVS-Bereich `soundmini` komplett (Sound-Zuordnung, Lautstärke, Motor, Adresse, Gruppen, Port B/C, LiPo, WLAN, Gerätename, Funk, LED-Farbfolge) und startet neu. Bisher blieb das Modul nach „Werkseinstellung“ ohne Neustart stehen und speicherte die Werte erst später.
+- Sound-Dateien im Flash und Flash-Backups bleiben; nur mit Haken „Auch alle Sound-Dateien löschen“ (Web) bzw. Lua „Sounds mitloeschen“ werden alle WAV-Dateien gelöscht.
+- Vorher legt das Modul eine Rückhol-Kopie der Einstellungen an (zweiter NVS-Bereich). „Letzten Reset rückgängig“ / Lua „Reset rueckgaengig“ spielt sie zurück und startet neu.
+- Auslöser: Web-Tab „Einstellungen“, Karte „Werkseinstellung“ (Bestätigung auf der Seite, ersetzt den alten Knopf im Tab Motor); Lua-Ordner „Werkseinstellung“ (Felder 58–61, „Sicher?“ und innerhalb von 10 s „JA, jetzt“); BOOT-Taste im Betrieb 10–15 s halten und loslassen (LED blinkt rot, ab 10 s Dauer-Rot, über 15 s = Abbruch).
+- BOOT-Taste im Betrieb: WLAN jetzt mit 2–5 s halten und **loslassen** (vorher nach 2 s ohne Loslassen).
+- Platz im Flash: Die Weboberfläche im Programm ist ohne Kommentare und Einrückungen gespeichert (rund 16 KB kleiner). Beim C3 mit esp32-Core 3.3.12 war das Programm sonst zu groß (vorher schon 99,8 % belegt).
+- Gilt für S3 und C3. Noch nicht auf Hardware getestet.
+
 ## v0.18 (RC_Common 1.6.0)
 - LiPo-Sensoren (FrSky FLVSS/MLVSS an einem Port mit Rolle S.Port) einstellbar: „LiPo Sensor 1“ und „LiPo Sensor 2“ wählen die Physical ID (ID 1–28, Werkseinstellung ID 2 = A1 und ID 3 = 22), „LiPo Quelle“ die Nummer der Zellspannungen im Sender (1+2 bis 15+16, Werkseinstellung 1+2). Haben mehrere Module LiPo-Sensoren, bekommt jedes Modul eine eigene Quelle, sonst überschreiben sich die Werte im Sender. Gleich in allen Modulen (RC_Common 1.6.0).
 - Lua: Ordner „Einstellungen“, Felder 55–57, nur sichtbar, wenn Port B oder C S.Port ist. Web-UI Reiter „LiPo“: die IDs sind jetzt eine Auswahl statt Hex-Eingabe, dazu „LiPo Quelle“. Wirkt sofort. NVS `spsrc` neu, auch im Export/Import. Gilt für S3 und C3.
