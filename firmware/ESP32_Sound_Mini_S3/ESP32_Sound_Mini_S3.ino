@@ -44,7 +44,8 @@
    Der Access Point laesst sich einschalten ueber:
      - "WLAN dauerhaft an" (Default AN)
      - BOOT-Taste: nach dem Einschalten innerhalb von 3 s kurz druecken
-       (nur wenn "WLAN dauerhaft an" AUS ist, LED blinkt blau)
+       (nur wenn "WLAN dauerhaft an" AUS ist, LED blinkt blau), im Betrieb
+       2-5 s halten und loslassen; 10-15 s = Werkseinstellung (v0.19)
      - Schalter im Web-Tab "WiFi" bzw. Lua-Feld "WLAN jetzt" (sofort,
        nicht persistiert)
      - Auto-Failsafe: schaltet ein, wenn laenger als die eingestellte Zeit
@@ -83,11 +84,12 @@
 #include "src/RC_Common/wifi_failsafe.h"
 #include "src/RC_Common/status_led.h"
 #include "src/RC_Common/funk_link.h"     // v0.14: Funk (ESP-NOW)
+#include "src/RC_Common/factory_reset.h" // v0.19: Werkseinstellung + Rueckhol-Kopie
 #include "sound_store.h"
 #include "mem_info.h"
 #include "sound_map.h"
 
-uint16_t Version = 18; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
+uint16_t Version = 19; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
 char versionString[6];
 // Port C (GPS) kann beim Mini nicht mit Port A kollidieren (CRSF-only). Die
 // Variable bleibt, weil die Weboberflaeche sie im Debug-JSON meldet.
@@ -232,7 +234,8 @@ static constexpr uint8_t MEMORY_FI        = 38;
 static constexpr uint8_t SOUNDMAP_FI      = 43;
 static constexpr uint8_t FUNK_FI          = 47;
 static constexpr uint8_t LIPO_FI          = 55;   // v0.18
-static constexpr uint8_t CRSF_PARAM_COUNT = 57;
+static constexpr uint8_t FACTORY_FI       = 58;   // v0.19: Ordner "Werkseinstellung" (58-61)
+static constexpr uint8_t CRSF_PARAM_COUNT = 61;
 
 // ── CRSF-Geraeteadresse + Ping-Slot aus der WM-Adresse (Wilhelm-Meier-Schema) ──
 // Adresse = 0xC0 + WM-Adresse, Slot = WM-Adresse * 2. Die Ping-Antwort wird
@@ -743,7 +746,10 @@ static void buildLuaMenu() {
     m.select(LIPO_FI + 1, E, "LiPo Sensor 2", sportPollOptions(), luaGetSportId, luaSetSportId, 1)->view = luaViewSport;
     m.select(LIPO_FI + 2, E, "LiPo Quelle", sportSourceOptions(), luaGetSportSrc, luaSetSportSrc)->view = luaViewSport;
     static_assert(FUNK_FI + 7 + 1 == LIPO_FI, "LiPo-Felder direkt hinter Funk");
-    static_assert(LIPO_FI + 2 == CRSF_PARAM_COUNT, "CRSF-Feld-IDs passen nicht zu buildLuaMenu()");
+    // v0.19: Werkseinstellung (RC_Common factory_reset, gleich in allen Modulen)
+    factoryLuaAdd(m, FACTORY_FI);
+    static_assert(LIPO_FI + 2 + 1 == FACTORY_FI, "Werkseinstellung direkt hinter LiPo");
+    static_assert(FACTORY_FI + 3 == CRSF_PARAM_COUNT, "CRSF-Feld-IDs passen nicht zu buildLuaMenu()");
 }
 
 // WLAN-Taste: wartet nach dem Start WIFI_BUTTON_WINDOW_MS auf einen
@@ -770,29 +776,44 @@ static bool waitForWifiButton() {
     return pressed;
 }
 
-// v0.13: BOOT-Taste im Betrieb 2 s halten = WLAN an/aus (wie Router und
-// Schaltmodule). Erst scharf, nachdem die Taste nach dem Start einmal
-// losgelassen war; einmal je Druck.
+// v0.13: BOOT-Taste im Betrieb halten und loslassen (wie Router und
+// Schaltmodule), ausgewertet beim Loslassen (RC_Common FactoryButton):
+//   2-5 s   = WLAN an/aus (LED blau)
+//   10-15 s = Werkseinstellung (LED blinkt rot, ab 10 s Dauer-Rot)
+//   > 15 s  = abgebrochen (LED aus)
+// Erst scharf, nachdem die Taste nach dem Start einmal losgelassen war.
+static FactoryButton bootBtn;   // v0.19
+
 static void checkWifiButton(unsigned long now) {
-    static unsigned long downSince = 0;
-    static bool done = true;
-    if (digitalRead(PIN_BOOT_BUTTON) == LOW) {
-        if (!downSince) downSince = now ? now : 1;
-        if (!done && now - downSince >= WIFI_BUTTON_HOLD_MS) {
-            done = true;
-            if (WebServerManager::isApActive()) {
-                Serial.println("BOOT-Taste: WLAN aus");
-                WebServerManager::disableAP();
-            } else {
-                Serial.println("BOOT-Taste: WLAN an");
-                WebServerManager::enableAP();
-            }
+    uint8_t ev = bootBtn.update(digitalRead(PIN_BOOT_BUTTON) == LOW, now);
+    if (ev == FBTN_EV_WIFI) {
+        if (WebServerManager::isApActive()) {
+            Serial.println("BOOT-Taste: WLAN aus");
+            WebServerManager::disableAP();
+        } else {
+            Serial.println("BOOT-Taste: WLAN an");
+            WebServerManager::enableAP();
         }
-    } else {
-        downSince = 0;
-        done = false;
+    } else if (ev == FBTN_EV_RESET) {
+        Serial.println("BOOT-Taste: Werkseinstellung");
+        rcFactoryRequest(RC_FACTORY_RESET);
     }
 }
+
+// v0.19: Sound-Dateien loeschen (Haken "Auch alle Sound-Dateien loeschen"
+// bzw. Lua "Sounds mitloeschen"). Nur WAV-Dateien im Wurzelordner, die
+// Backups unter /backup bleiben.
+static void soundWipeFiles() {
+    static SoundFileInfo files[SND_LIST_MAX];
+    int n = soundListFiles(files, SND_LIST_MAX);
+    for (int i = 0; i < n; i++) {
+        soundMapCloseUsers(files[i].name);
+        soundFS().remove(String("/") + files[i].name);
+    }
+    Serial.printf("Werkseinstellung: %d Sound-Dateien geloescht\n", n);
+}
+static const char* const FACTORY_NS[] = {"soundmini"};
+static const RcFactoryConfig FACTORY_CFG = {FACTORY_NS, 1, nullptr, 0, "Sound-Mini", true, soundWipeFiles};
 
 // ======== Setup ======================================================
 void setup() {
@@ -827,6 +848,7 @@ void setup() {
     pinMode(PIN_MAX_GAIN, INPUT);   // GAIN offen = 9 dB
 
     soundStoreBegin();
+    rcFactoryBegin(FACTORY_CFG);   // v0.19
     soundMapApplyAll();   // v0.12: Dateinamen je Platz aus der Konfiguration
     LoadFiles();
 
@@ -905,12 +927,15 @@ static void updateLed() {
     in.linkStatsMs   = ls.lastUpdate;
     in.uplinkLQ      = ls.uplinkLQ;
     statusLed.setRgbOrder(config.LedRgb);
+    uint8_t r, g, b;   // v0.19: BOOT-Taste gehalten -> blau / rot blinkend / rot
+    if (factoryButtonLook(bootBtn.phase(now), now, true, r, g, b)) { statusLed.writeRgb(r, g, b); return; }
     statusLed.update(statusLedMode(in, now), now, dup, WebServerManager::isApActive());
 }
 
 // ======== Loop =======================================================
 void loop() {
     currentTime = millis();
+    rcFactoryLoop();   // v0.19: Werkseinstellung/Rueckholen, startet danach neu
     if (WebServerManager::isApActive()) WebServerManager::Webpage();
 
     // Port B/C: S.Port und GPS einlesen (RC_Common, ohne aktive Rolle ohne Wirkung)

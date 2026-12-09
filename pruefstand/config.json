@@ -14,6 +14,7 @@
       "lua": {
         "files": [
           "src/RC_Common/*.h",
+          "src/RC_Common/factory_reset.cpp",
           "*.h",
           "*.cpp",
           "*.ino",

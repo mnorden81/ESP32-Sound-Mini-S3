@@ -18,6 +18,7 @@
 #include "mem_info.h"        // v0.06: Speicherbelegung Flash/RAM
 #include "sound_map.h"       // v0.12: Sound-Zuordnung
 #include "src/RC_Common/funk_link.h"   // v0.14: Funk (ESP-NOW)
+#include "src/RC_Common/factory_reset.h"   // v0.19: Werkseinstellung
 extern FunkLink funk;
 extern uint8_t FunkMode_boot;
 
@@ -210,10 +211,6 @@ select.miss{border-color:var(--red)}
   <div class="g2">
     <button class="btn btn-p" onclick="saveMotor()">Speichern</button>
     <button class="btn btn-s" onclick="loadConfig()">Zur&uuml;cksetzen</button>
-  </div>
-  <div class="card" style="margin-top:10px">
-    <div class="card-title">Voreinstellungen</div>
-    <button class="btn btn-r" onclick="if(confirm('Werkseinstellung laden?'))xget('/reset',0,function(){loadConfig();})">Werkseinstellung</button>
   </div>
   <!-- Loop-/Standgas-/Start-Sound-Dateien verwalten (Upload+Loeschen),
        analog zur Sound-Datei-Verwaltung im Tab "Sounds". -->
@@ -478,6 +475,11 @@ select.miss{border-color:var(--red)}
        landet im inaktiven OTA-Segment, Modul startet danach neu. Schlaegt
        der Upload fehl/wird er abgebrochen, bootet unveraendert mit der
        bisherigen Firmware weiter (siehe RC_Common/web_common.cpp). -->
+  <!-- v0.19: Werkseinstellung mit Rueckhol-Kopie (RC_Common rcFactoryCard) -->
+  <div class="card" style="margin-top:10px">
+    <div class="card-title">Werkseinstellung</div>
+    <div id="rc-factory"></div>
+  </div>
   <div class="card" id="c-ota" style="margin-top:10px">
     <div class="card-title">Firmware-Update (OTA)</div>
     <div style="font-size:12px;color:var(--sub);margin-bottom:10px">
@@ -687,6 +689,11 @@ select.miss{border-color:var(--red)}
 
 </main>
 <script src="/rc_common.js"></script>
+<script>
+rcFactoryCard(document.getElementById('rc-factory'),{btn:'btn btn-r',btn2:'btn btn-s',
+  items:['Sound-Zuordnung, Lautstärke, Wiedergabe','Motor-Einstellungen','Adresse, Gruppen','Port B/C, LiPo-Sensoren','WLAN-Name, Passwort, Gerätename','Funk-Kopplung, LED-Farbfolge'],
+  keep:'Sound-Dateien im Flash (außer mit Haken unten), Flash-Backups'});
+</script>
 <script>
 var cfg={}, dbg={}, curSnd=1, lipoTmr=0;
 var TABS=['motor','sounds','store','settings','funk','wifi','lipo','debug'];   // v0.14: Funk
@@ -1808,6 +1815,7 @@ void WebServerManager::begin(const char* apSsid, const char* apPassword) {
   // v0.04: Einstellungs-Backups im Flash (/api/backup/*, RC_Common), ersetzt
   // die SD-Backups (das Mini hat keine SD-Karte)
   cfgBackupRegister(server);
+  rcFactoryRegister(server);   // v0.19: /api/factory, Werkseinstellung + Rueckholen
   // Manueller WLAN-Schalter (Web-Tab "WiFi"/Lua-Feld 174).
   server.on("/api/wifi_enable", HTTP_POST, []() { WebServerManager::handleApiWifiEnable(); });
   // Ein fehlgeschlagener AP-Start (z.B. WiFi-Treiber/Heap zum Zeitpunkt des
@@ -2845,7 +2853,6 @@ void WebServerManager::handleRequest() {
   // vorgang laeuft ueber die debounced+cooldown-geschuetzte Pruefung in
   // loop().
   if (uri == "/save")      { markDirty(); }
-  if (uri == "/reset")     { Reset_all(); }
 
   // safeMenu ist bereits oben bei "/Sound/on" berechnet (siehe dort) und
   // wird fuer die Array-Zugriffe unten (Volumen_Sound[safeMenu] etc.)
