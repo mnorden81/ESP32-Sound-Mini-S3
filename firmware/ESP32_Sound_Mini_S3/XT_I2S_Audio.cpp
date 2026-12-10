@@ -87,6 +87,12 @@ struct PlaylistLockGuard {
 #define RING_SLOTS       16 // erhöht auf 16 für besseren Puffer
 static_assert((RING_SLOTS & (RING_SLOTS - 1)) == 0, "RING_SLOTS must be power of two");
 
+// v0.20: Stack der drei Sound-Tasks (I2SConsumer, I2SProducer, SDReader)
+// von 4 KB auf 8 KB (wie Multiswitch-Sound v1.21). Der Mischer (FillBuffer ->
+// MixSamples -> Playlist-Schloss/Ringpuffer) hatte dort im Absturzlog einen
+// Stack-Ueberlauf (TG1WDT-Neustartschleife, WLAN-Abbrueche). Kostet 12 KB Heap.
+#define SOUND_TASK_STACK 8192
+
 static uint32_t ringBuffer[RING_SLOTS][SLOT_WORDS];
 // use larger index type to avoid surprises if RING_SLOTS grows
 static volatile uint32_t ringHead = 0;
@@ -749,7 +755,7 @@ XT_I2S_Class::XT_I2S_Class(uint8_t LRCLKPin, uint8_t BCLKPin, uint8_t I2SOutPin,
 
     if (i2sConsumerTaskHandle == nullptr)
     {
-        // Stack size 4096 sollte angepasst werden falls nötig
+        // Stack: SOUND_TASK_STACK (8 KB)
         xTaskCreatePinnedToCore(
             [](void *param) {
                 // Consumer task lambda wrapper
@@ -768,14 +774,25 @@ XT_I2S_Class::XT_I2S_Class(uint8_t LRCLKPin, uint8_t BCLKPin, uint8_t I2SOutPin,
 
                         // Schreib direkt aus ringBuffer[idx]
                         esp_err_t res = i2s_write(I2S_NUM_0, (const void*)ringBuffer[idx], SLOT_BYTES, &bytesWritten, pdMS_TO_TICKS(100));
+                        // v0.20: Schreibfehler nur einmal pro Fehlerserie melden
+                        // (vorher eine Zeile je Block, Dauerlauf im Log) und
+                        // danach kurz pausieren statt sofort weiterzuschreiben.
+                        static uint32_t s_i2sFailCount = 0;
                         if (res != ESP_OK || bytesWritten != SLOT_BYTES)
                         {
-                            // Schreibfehler: logge und trotzdem geben wir Slot frei, damit Consumer kann fortfahren.
-                            Serial.print("i2s_write failed or partial write, res=");
-                            Serial.print((int)res);
-                            Serial.print(" bytesWritten=");
-                            Serial.println(bytesWritten);
-                            // continue: free slot below
+                            if (s_i2sFailCount++ == 0)
+                            {
+                                Serial.print("i2s_write failed or partial write, res=");
+                                Serial.print((int)res);
+                                Serial.print(" bytesWritten=");
+                                Serial.println(bytesWritten);
+                            }
+                        }
+                        else if (s_i2sFailCount != 0)
+                        {
+                            Serial.print("i2s_write wieder ok nach Fehlern: ");
+                            Serial.println(s_i2sFailCount);
+                            s_i2sFailCount = 0;
                         }
 
                         // Slot freigeben und Tail-Index jetzt atomar inkrementieren
@@ -784,11 +801,12 @@ XT_I2S_Class::XT_I2S_Class(uint8_t LRCLKPin, uint8_t BCLKPin, uint8_t I2SOutPin,
                         xSemaphoreGive(ringMutex);
 
                         xSemaphoreGive(freeSlotSem);
+                        if (s_i2sFailCount != 0) vTaskDelay(pdMS_TO_TICKS(10));
                     }
                 }
             },
             "I2SConsumer",
-            4096,
+            SOUND_TASK_STACK,
             nullptr,
             2,
             &i2sConsumerTaskHandle,
@@ -813,7 +831,7 @@ XT_I2S_Class::XT_I2S_Class(uint8_t LRCLKPin, uint8_t BCLKPin, uint8_t I2SOutPin,
                 }
             },
             "I2SProducer",
-            4096,
+            SOUND_TASK_STACK,
             nullptr,
             2,
             &i2sProducerTaskHandle,
@@ -987,14 +1005,14 @@ uint32_t XT_I2S_Class::GetSdUnderrunCount() { return s_sdUnderrunCount; }
 // SD-Lese-Task wird hier gestartet statt im Konstruktor - aufgerufen von
 // setup() erst NACH dem WLAN-AP-Start (siehe Kommentar am Konstruktor
 // weiter oben). sdMutex/g_sdRefillQueue selbst bleiben im Konstruktor
-// angelegt (unkritisch klein) - nur der eigentliche Task (4 KB Stack,
+// angelegt (unkritisch klein) - nur der eigentliche Task (8 KB Stack,
 // laeuft sofort aktiv) startet spaeter. Idempotent (Handle-Check), falls
 // versehentlich mehrfach aufgerufen.
 void XT_I2S_Class::StartSdReaderTask()
 {
     if (sdReaderTaskHandle == nullptr)
     {
-        xTaskCreatePinnedToCore(sdReaderTaskFn, "SDReader", 4096, nullptr, 1, &sdReaderTaskHandle, AUDIO_TASK_CORE);
+        xTaskCreatePinnedToCore(sdReaderTaskFn, "SDReader", SOUND_TASK_STACK, nullptr, 1, &sdReaderTaskHandle, AUDIO_TASK_CORE);
     }
 }
 
@@ -1129,7 +1147,9 @@ bool RingWriteSlot(const void *src, size_t bytes, TickType_t waitTicks = pdMS_TO
 /**********************************************************************************************************************/
 void XT_I2S_Class::FillBuffer()
 {
-    uint32_t tmpSlot[SLOT_WORDS];
+    // v0.20: Puffer fest im RAM statt 512 Byte auf dem Task-Stack.
+    // FillBuffer() laeuft nur im I2SProducer-Task, daher reicht ein Puffer.
+    static uint32_t tmpSlot[SLOT_WORDS];
 
     for (size_t i = 0; i < SLOT_WORDS; ++i)
     {
@@ -1138,10 +1158,16 @@ void XT_I2S_Class::FillBuffer()
 
     // Schreibe kompletten Slot (blockierend mit Timeout)
     bool ok = RingWriteSlot(tmpSlot, SLOT_BYTES, pdMS_TO_TICKS(100));
+    // v0.20: Meldung nur einmal pro Serie (vorher Dauerlauf im Log)
+    static uint32_t s_dropCount = 0;
     if (!ok)
     {
-        // Kein freier Slot -> Unterlauf/Verwerfen. Optional: Statistik/Logging.
-        // Aufzeichnen eines Counters wäre hier hilfreich.
-        Serial.println("FillBuffer: no free slot, dropping buffer");
+        if (s_dropCount++ == 0) Serial.println("FillBuffer: no free slot, dropping buffer");
+    }
+    else if (s_dropCount != 0)
+    {
+        Serial.print("FillBuffer: wieder ok, verworfen: ");
+        Serial.println(s_dropCount);
+        s_dropCount = 0;
     }
 }
