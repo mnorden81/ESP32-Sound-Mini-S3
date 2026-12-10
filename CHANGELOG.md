@@ -2,6 +2,12 @@
 
 Die Version wird bei jeder Änderung erhöht, weil sie als CRSF „Parameter Version Number“ an den Sender geht. Ab v0.09 gilt jede Version für S3 und C3. Neueste Version oben.
 
+## v0.20
+- **Absturz-Schutz für die Sound-Ausgabe** (gleicher Fix wie Multiswitch-Sound v1.21, dort auf Hardware getestet: keine Neustarts und WLAN-Abbrüche mehr). Die drei Sound-Tasks (I2SConsumer, I2SProducer, SDReader) haben jetzt 8 KB statt 4 KB Stack. Beim Multiswitch-Sound lief der Stack des Mischers über, das Modul startete in einer Schleife neu (TG1WDT) und das WLAN brach ab.
+- Der Mischpuffer (512 Byte) liegt jetzt fest im RAM statt auf dem Task-Stack.
+- Fehlermeldungen „i2s_write failed“ und „FillBuffer: no free slot“ erscheinen nur noch einmal pro Fehlerserie (vorher eine Zeile je Block, Dauerlauf im Log); danach meldet das Modul, wann es wieder läuft.
+- RAM: kostet 12 KB Heap (S3 und C3). Gilt für S3 und C3. Noch nicht auf Hardware getestet.
+
 ## v0.19 (RC_Common 1.7.0)
 - **Neu: Werkseinstellung mit Rückhol-Kopie** (gleich in allen Modulen, RC_Common `factory_reset`). Löscht den NVS-Bereich `soundmini` komplett (Sound-Zuordnung, Lautstärke, Motor, Adresse, Gruppen, Port B/C, LiPo, WLAN, Gerätename, Funk, LED-Farbfolge) und startet neu. Bisher blieb das Modul nach „Werkseinstellung“ ohne Neustart stehen und speicherte die Werte erst später.
 - Sound-Dateien im Flash und Flash-Backups bleiben; nur mit Haken „Auch alle Sound-Dateien löschen“ (Web) bzw. Lua „Sounds mitloeschen“ werden alle WAV-Dateien gelöscht.
