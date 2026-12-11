@@ -1,4 +1,7 @@
-<title>Sound-Aufbereitung Mini S3</title>
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Sound-Aufbereitung</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
@@ -105,6 +108,35 @@ select:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid 
 .hints code,.lead code{font-family:var(--f-mono);font-size:12.5px;background:var(--bg);padding:1px 4px;border-radius:4px}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:8px;font-size:14px;max-width:calc(100% - 32px);z-index:20}
 .viewer-note{font-size:13px;color:var(--sub)}
+/* Ganze SD-Karte */
+.sd-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.sd-head p{margin:4px 0 0;color:var(--sub);max-width:70ch;font-size:14px}
+.sd-opts{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px 16px;align-items:end}
+@media (max-width:700px){.sd-opts{grid-template-columns:minmax(0,1fr)}}
+.sd-sum{display:flex;flex-wrap:wrap;gap:8px}
+.pill{font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px;background:var(--bg);font-variant-numeric:tabular-nums}
+.pill.ok{background:var(--ok-soft);color:var(--ok)} .pill.rec{background:var(--warn-soft);color:var(--warn)}
+.pill.must,.pill.bad{background:var(--err-soft);color:var(--err)}
+.tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+table.sd{border-collapse:collapse;width:100%;font-size:13.5px;min-width:760px}
+table.sd th{text-align:left;font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--sub);padding:8px 10px;background:var(--bg);border-bottom:1px solid var(--line)}
+table.sd td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+table.sd tr:last-child td{border-bottom:0}
+table.sd td.mono{font-family:var(--f-mono);font-size:12.5px;overflow-wrap:anywhere}
+table.sd tr.skip td{color:var(--sub)}
+table.sd .why{margin:0;padding-left:16px;font-size:13px;line-height:1.4}
+table.sd select{width:auto;padding:4px 6px;font-size:13px}
+table.sd .btn{padding:4px 8px;font-size:13px}
+table.sd input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px}
+.st{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;padding:1px 7px;border-radius:4px;white-space:nowrap;margin-bottom:3px}
+.st.ok{background:var(--ok);color:var(--surface)} .st.rec{background:var(--warn);color:var(--surface)}
+.st.must,.st.bad{background:var(--err);color:var(--surface)}
+.newname{color:var(--warn);font-weight:600}
+.progress{height:10px;border-radius:5px;background:var(--bg);border:1px solid var(--line);overflow:hidden}
+.progress div{height:100%;width:0;background:var(--accent);transition:width .2s}
+.sd-log{margin:0;padding-left:18px;font-size:13.5px;display:flex;flex-direction:column;gap:3px}
+.sd-ign{font-size:13px;color:var(--sub)}
+.sd-head .btn input{display:none}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 
@@ -179,9 +211,51 @@ select:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid 
     </div>
   </section>
 
+  <section class="panel" id="sd" aria-live="polite">
+    <div class="sd-head">
+      <div>
+        <h2>Ganze SD-Karte prüfen und korrigieren</h2>
+        <p>Für Sound-Basis, Multiswitch-Sound und Sound-SD. SD-Karte in den PC stecken und hier öffnen: Die Seite prüft alle Sounds auf der Karte, zeigt was nicht passt und schreibt die korrigierten Dateien unter <b>demselben Namen</b> zurück. Die Zuordnung im Modul bleibt dadurch erhalten.</p>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="sd-open">SD-Karte öffnen</button>
+        <label class="btn" id="sd-pick-lbl">Ordner wählen (nur lesen)<input type="file" id="sd-pick" webkitdirectory multiple></label>
+        <button class="btn" id="sd-demo">Beispielkarte laden</button>
+      </div>
+    </div>
+    <div id="sd-api-note" class="viewer-note" hidden></div>
+    <div id="sd-body" hidden>
+      <div class="sd-opts">
+        <div class="field">
+          <label for="sd-scope">Was korrigieren?</label>
+          <select id="sd-scope">
+            <option value="must">Nur Dateien, die das Modul nicht abspielen kann</option>
+            <option value="rec" selected>Dazu alles mit Hinweis (Vorgabe)</option>
+            <option value="all">Alle Dateien neu aufbereiten</option>
+          </select>
+        </div>
+        <label class="check"><input type="checkbox" id="sd-backup" checked><span><b>Originale sichern</b><small>Vor dem Überschreiben in den Ordner <code>Original-Sicherung</code> auf der Karte kopieren. Das Modul spielt nur Dateien im Hauptordner, die Sicherung stört nicht.</small></span></label>
+      </div>
+      <div class="sd-sum" id="sd-sum"></div>
+      <div class="tbl-wrap"><table class="sd">
+        <thead><tr><th></th><th>Datei auf der Karte</th><th>Jetzt</th><th>Befund</th><th>Art</th><th>Wird zu</th><th>Anhören</th></tr></thead>
+        <tbody id="sd-rows"></tbody>
+      </table></div>
+      <div class="sd-ign" id="sd-ign"></div>
+      <div class="actions">
+        <button class="btn primary" id="sd-write">Korrigieren und auf die Karte schreiben</button>
+        <button class="btn" id="sd-zip">Korrigierte Dateien als ZIP</button>
+        <span class="grow"></span>
+        <span class="viewer-note" id="sd-sel"></span>
+      </div>
+      <div class="progress" id="sd-prog" hidden><div></div></div>
+      <ol class="sd-log" id="sd-log" hidden></ol>
+    </div>
+  </section>
+
   <section class="list" aria-live="polite">
     <div class="list-head">
-      <h2 id="list-title">Dateien</h2>
+      <h2 id="list-title">Einzelne Dateien</h2>
       <div class="actions">
         <button class="btn" id="btn-test">Testsounds einfügen</button>
         <button class="btn" id="btn-clear">Liste leeren</button>
@@ -488,7 +562,7 @@ function cardHtml(it){
 function render(){
   assignNames();
   const ok = S.items.filter(x=>!x.error);
-  $('list-title').textContent = S.items.length ? `Dateien (${S.items.length})` : 'Dateien';
+  $('list-title').textContent = S.items.length ? `Einzelne Dateien (${S.items.length})` : 'Einzelne Dateien';
   $('btn-all').disabled = !ok.length; $('btn-clear').disabled = !S.items.length;
   $('cards').innerHTML = S.items.length ? S.items.map(cardHtml).join('') :
     '<div class="panel" style="color:var(--sub)">Noch keine Dateien. Oben eine Audiodatei hineinziehen.</div>';
@@ -548,7 +622,7 @@ async function addFiles(files){
     const buf=await f.arrayBuffer(); const info=sniff(buf,f.name);
     const it={ id:S.nextId++, name:f.name, info, use:guessUse(f.name) };
     try{
-      const ab=await ctx().decodeAudioData(buf.slice(0));
+      const ab=await decodeAt(buf, info.rate);
       // Der Browser rechnet beim Dekodieren auf seine eigene Rate um - Originalrate aus dem WAV-Kopf fuer die Pruefung merken
       it.rate=ab.sampleRate; it.ch=[]; for(let c=0;c<ab.numberOfChannels;c++) it.ch.push(ab.getChannelData(c).slice());
       if (info.channels && info.channels!==it.ch.length) info.channels=it.ch.length;
@@ -625,7 +699,8 @@ drop.addEventListener('drop',ev=>addFiles([...ev.dataTransfer.files]));
 $('file-in').addEventListener('change',ev=>{ addFiles([...ev.target.files]); ev.target.value=''; });
 let tmr=null;
 function applySettings(){ stopPlay(); S.settings=readSettings();
-  $('spec-rate').textContent=fmtHz(S.settings.rate); S.items.forEach(reprocess); render(); }
+  $('spec-rate').textContent=fmtHz(S.settings.rate); S.items.forEach(reprocess); render();
+  if (K.items.length){ K.items.forEach(reprocess); sdRender(); } }
 for (const id of ['set-rate','set-hp','set-peak','set-rpm','set-presence','set-comp','set-trim'])
   $(id).addEventListener('change',()=>{ clearTimeout(tmr); tmr=setTimeout(applySettings,120); });
 $('set-mod').addEventListener('change',()=>{ setModule($('set-mod').value, true); applySettings();
@@ -709,5 +784,246 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',render);
     info:{container:'WAV',fmt:1,bits:16,rate:fs,channels:2,bytes:44+n*4} };
   it.an=analyse(it.ch,fs); reprocess(it); S.items.push(it); render();
 })();
-window.__sa = S; // fuer Tests
+// ---------- Dekodieren in der Originalrate (kein doppeltes Umrechnen) ----------
+// decodeAudioData rechnet auf die Rate des Kontexts um. Ein OfflineAudioContext mit der Rate aus dem
+// WAV-Kopf liefert die Samples unveraendert; MP3 usw. ohne Kopfangabe werden auf 44 100 Hz dekodiert.
+async function decodeAt(buf, rate){
+  const r = rate>=3000 && rate<=384000 ? rate : 44100;
+  try{ const oc=new (window.OfflineAudioContext||window.webkitOfflineAudioContext)(1,1,r); return await oc.decodeAudioData(buf.slice(0)); }
+  catch(e){ return await ctx().decodeAudioData(buf.slice(0)); }
+}
+
+// ---------- Ganze SD-Karte ----------
+// Das Modul spielt nur .wav im Hauptordner der Karte (Unterordner wie cfgbkup bleiben unberuehrt).
+// Die Zuordnung Platz -> Datei steht im Modul unter dem Dateinamen, darum bleibt der Name gleich.
+// Nur Nicht-WAV (MP3 ...) bekommen die Endung .wav, und Namen, die das Modul nicht verarbeiten
+// kann, werden wie in der Modul-Weboberflaeche angepasst (dann im Modul neu zuordnen).
+const AUDIO_EXT = /\.(wav|mp3|m4a|ogg|flac|aac|opus)$/i;
+const BACKUP_DIR = 'Original-Sicherung';
+const K = { items:[], ignored:[], mode:null, dir:null, manual:{}, label:'' };
+const canWrite = typeof window.showDirectoryPicker==='function';
+(function sdNote(){
+  const n=$('sd-api-note');
+  if (!canWrite){ $('sd-open').disabled=true;
+    n.textContent='Direkt auf die Karte schreiben geht nur in Chrome oder Edge mit der Seite über den Link im README (bzw. als lokale Datei). Hier: „Ordner wählen“ und die korrigierten Dateien als ZIP holen.';
+    n.hidden=false; }
+})();
+function fmtShort(it){
+  if (it.error) return it.info.container;
+  const r=(it.srcRate||it.rate)/1000;
+  return `${fmtName(it.info)} · ${it.ch.length===1?'Mono':'Stereo'} · ${String(r).replace('.',',')} kHz`;
+}
+// Befund: 'must' = Modul spielt nicht ab, 'rec' = spielt, aber besser korrigieren, 'ok' = passt
+function sdCheck(it){
+  const i=it.info, why=[]; let lvl='ok';
+  const must=m=>{ why.push(m); lvl='must'; }, rec=m=>{ why.push(m); if(lvl==='ok') lvl='rec'; };
+  if (it.error){ return { lvl:'bad', why:['Kann der Browser nicht lesen, bleibt unverändert'] }; }
+  if (i.container!=='WAV') must(`${i.container}: Modul spielt nur WAV`);
+  else if (i.fmt===3) must('Gleitkomma-WAV: Modul lehnt ab');
+  else if (i.fmt===0xFFFE) must('WAV Extensible: Modul lehnt ab');
+  else if (i.fmt!==1) must('komprimiertes WAV: Modul lehnt ab');
+  else if (i.bits!==8 && i.bits!==16) must(`${i.bits} Bit: Modul kann nur 16 Bit`);
+  else if (i.bits===8) rec('8 Bit rauscht');
+  const r=it.srcRate||it.rate;
+  if (r>48000) must(`${fmtHz(r)}: höchstens 48 000 Hz`);
+  else if (i.container==='WAV' && ![44100,22050,11025].includes(r)) rec(`${fmtHz(r)}: Modul rechnet um, 44 100 Hz läuft 1:1`);
+  if (it.ch.length>1) rec('Stereo: Platine nutzt einen Kanal, doppelte Datenmenge');
+  if (it.an.clip>0) rec(`übersteuert (${it.an.clip}×)`);
+  if (Math.abs(it.an.dc)>0.01) rec('Gleichanteil, kann knacken');
+  if (it.an.peak<-6) rec(`leise (Spitze ${fmtDb(it.an.peak)})`);
+  if (it.outName!==it.name) rec(it.info.container!=='WAV' ? `neuer Name ${it.outName}` : `Name für das Modul ungeeignet, neu: ${it.outName}`);
+  if (!why.length) why.push('nichts zu tun');
+  return { lvl, why };
+}
+function sdNames(){
+  // Name behalten, wenn das Modul ihn so verarbeiten kann; sonst wie sanName() + doppelte vermeiden
+  const taken=new Set(K.items.map(it=>it.name.toLowerCase()));
+  const keep = it => it.info.container==='WAV' && /\.wav$/i.test(it.name) && sanName(it.name)+'.wav'===it.name.replace(/\.wav$/i,'.wav') && it.name.length-4<=40;
+  for (const it of K.items){
+    if (keep(it)){ it.outName=it.name; continue; }
+    const base=sanName(it.name).substr(0,40); let nm=base, k=2;
+    while (taken.has((nm+'.wav').toLowerCase()) && (nm+'.wav').toLowerCase()!==it.name.toLowerCase()){ const suf='_'+k++; nm=base.substr(0,40-suf.length)+suf; }
+    it.outName=nm+'.wav'; taken.add(it.outName.toLowerCase());
+  }
+}
+function sdSelected(it){
+  if (it.error) return false;
+  if (it.id in K.manual) return K.manual[it.id];
+  const sc=$('sd-scope').value;
+  return sc==='all' || it.chk.lvl==='must' || (sc==='rec' && it.chk.lvl==='rec');
+}
+function sdRender(){
+  $('sd-body').hidden = !K.mode;
+  if (!K.mode) return;
+  sdNames(); for (const it of K.items) it.chk=sdCheck(it);
+  const cnt={ok:0,rec:0,must:0,bad:0}; K.items.forEach(it=>cnt[it.chk.lvl]++);
+  const sel=K.items.filter(sdSelected);
+  $('sd-sum').innerHTML = `<span class="pill">${esc(K.label)}: ${K.items.length} Sound${K.items.length===1?'':'s'}</span>`+
+    `<span class="pill ok">${cnt.ok} passen</span><span class="pill rec">${cnt.rec} mit Hinweis</span><span class="pill must">${cnt.must} spielt das Modul nicht</span>`+
+    (cnt.bad?`<span class="pill bad">${cnt.bad} nicht lesbar</span>`:'');
+  const lbl={ok:'PASST',rec:'HINWEIS',must:'SPIELT NICHT',bad:'NICHT LESBAR'};
+  $('sd-rows').innerHTML = K.items.length ? K.items.map(it=>{
+    const on=sdSelected(it);
+    const art = it.error ? '' : `<select data-sd="use" aria-label="Art">${[['sound','Sound'],['loop','Motor-Schleife']].map(([v,l])=>`<option value="${v}"${v===it.use?' selected':''}>${l}</option>`).join('')}</select>`;
+    const to = !on ? '<span style="color:var(--sub)">bleibt wie es ist</span>' :
+      `<span class="${it.outName!==it.name?'newname':''}">${esc(it.outName)}</span><br>${fmtKB(it.out.wav.length)} · ${fmtS(it.out.an.dur)}`;
+    return `<tr data-id="${it.id}" class="${on?'':'skip'}">
+      <td><input type="checkbox" data-sd="sel" ${on?'checked':''} ${it.error?'disabled':''} aria-label="${esc(it.name)} korrigieren"></td>
+      <td class="mono">${esc(it.name)}<br><span style="color:var(--sub)">${fmtKB(it.info.bytes)}</span></td>
+      <td>${esc(fmtShort(it))}</td>
+      <td><span class="st ${it.chk.lvl}">${lbl[it.chk.lvl]}</span><ul class="why">${it.chk.why.map(w=>`<li>${esc(w)}</li>`).join('')}</ul></td>
+      <td>${art}</td>
+      <td class="mono">${to}</td>
+      <td>${it.error?'':`<button class="btn" data-sd="play-a" title="Original">▶ vorher</button> <button class="btn" data-sd="play-b" title="Wie das Modul es ausgibt">▶ nachher</button>`}</td></tr>`;
+  }).join('') : '<tr><td colspan="7" style="color:var(--sub)">Keine Sounds im Hauptordner gefunden. Richtiges Laufwerk gewählt?</td></tr>';
+  $('sd-ign').textContent = K.ignored.length ? 'Nicht angefasst: ' + K.ignored.join(', ') : '';
+  const ren=sel.filter(it=>it.outName!==it.name).length;
+  $('sd-sel').textContent = sel.length ? `${sel.length} Datei${sel.length>1?'en':''} werden korrigiert${ren?`, ${ren} mit neuem Namen`:''}` : 'Nichts ausgewählt';
+  $('sd-write').disabled = !sel.length || K.mode==='ro' || (K.mode==='rw' && !canWrite);
+  $('sd-write').title = K.mode==='ro' ? 'Ordner wurde nur zum Lesen gewählt – „SD-Karte öffnen“ benutzen oder ZIP holen' : '';
+  $('sd-zip').disabled = !sel.length;
+}
+async function sdLoad(entries, mode, label, dir){
+  stopPlay();
+  if (S.settings.mod==='mini'){ $('set-mod').value='pcm'; setModule('pcm', true); S.settings=readSettings(); $('spec-rate').textContent=fmtHz(S.settings.rate); toast('Profil SD-Karte (PCM5102A) eingestellt'); }
+  K.items=[]; K.manual={}; K.mode=mode; K.label=label; K.dir=dir||null;
+  K.ignored=entries.filter(e=>e.ignore).map(e=>e.name);
+  $('sd-log').hidden=true; $('sd-prog').hidden=true; $('sd-body').hidden=false;
+  const files=entries.filter(e=>!e.ignore).sort((a,b)=>a.name.localeCompare(b.name,'de'));
+  $('sd-rows').innerHTML=`<tr><td colspan="7">${files.length} Sounds werden gelesen …</td></tr>`;
+  for (const f of files){
+    const buf=f.buf || await f.file.arrayBuffer(), info=sniff(buf,f.name);
+    const it={ id:S.nextId++, name:f.name, info, buf, use:guessUse(f.name) };
+    try{
+      const ab=await decodeAt(buf, info.rate);
+      it.rate=ab.sampleRate; it.ch=[]; for(let c=0;c<ab.numberOfChannels;c++) it.ch.push(ab.getChannelData(c).slice());
+      it.srcRate=info.rate||null; it.an=analyse(it.ch,it.rate); reprocess(it);
+    }catch(e){ it.error=true; }
+    K.items.push(it);
+  }
+  sdRender();
+  $('sd').scrollIntoView({behavior:'smooth',block:'start'});
+}
+function sdSplit(name, isDir){
+  if (isDir) return { name:name+'/', ignore:true };
+  if (name.startsWith('.') || !AUDIO_EXT.test(name)) return { name, ignore:true };
+  return null;
+}
+$('sd-open').addEventListener('click', async ()=>{
+  let dir;
+  try{ dir=await window.showDirectoryPicker({ id:'sdkarte', mode:'readwrite' }); }
+  catch(e){ if(e && e.name!=='AbortError') toast('Karte konnte nicht geöffnet werden'); return; }
+  const entries=[];
+  for await (const [name,h] of dir.entries()){
+    const sk=sdSplit(name, h.kind==='directory'); if (sk){ entries.push(sk); continue; }
+    entries.push({ name, file: await h.getFile() });
+  }
+  sdLoad(entries, 'rw', 'Karte ' + dir.name, dir);
+});
+$('sd-pick').addEventListener('change', ev=>{
+  const list=[...ev.target.files]; ev.target.value=''; if(!list.length) return;
+  const root=(list[0].webkitRelativePath||'').split('/')[0]||'Ordner', entries=[], dirs=new Set();
+  for (const f of list){
+    const parts=(f.webkitRelativePath||f.name).split('/');
+    if (parts.length>2){ dirs.add(parts[1]); continue; }      // Datei in Unterordner
+    const sk=sdSplit(f.name,false); entries.push(sk || { name:f.name, file:f });
+  }
+  dirs.forEach(d=>entries.push({name:d+'/',ignore:true}));
+  sdLoad(entries, 'ro', 'Ordner ' + root);
+});
+$('sd-scope').addEventListener('change',()=>{ K.manual={}; sdRender(); });
+$('sd-rows').addEventListener('change',ev=>{
+  const t=ev.target, tr=t.closest('tr'); if(!tr) return; const it=K.items.find(x=>x.id==tr.dataset.id); if(!it) return;
+  if (t.dataset.sd==='sel'){ K.manual[it.id]=t.checked; sdRender(); }
+  else if (t.dataset.sd==='use'){ stopPlay(); it.use=t.value; reprocess(it); sdRender(); }
+});
+$('sd-rows').addEventListener('click',ev=>{
+  const b=ev.target.closest('button[data-sd]'); if(!b) return;
+  const it=K.items.find(x=>x.id==b.closest('tr').dataset.id); if(!it) return;
+  play(it, b.dataset.sd==='play-a'?'a':'b', b);
+});
+$('sd-zip').addEventListener('click',()=>{
+  const sel=K.items.filter(sdSelected); if(!sel.length) return;
+  saveFiles(sel.map(it=>({name:it.outName,data:it.out.wav})), 'SD-Karte-korrigiert.zip');
+});
+function stamp(){ const d=new Date(), p=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}`; }
+async function writeFile(dir, name, data){ const fh=await dir.getFileHandle(name,{create:true}); const w=await fh.createWritable(); await w.write(data); await w.close(); }
+$('sd-write').addEventListener('click', async ()=>{
+  const sel=K.items.filter(sdSelected); if(!sel.length) return;
+  stopPlay();
+  const log=$('sd-log'), prog=$('sd-prog'), bar=prog.firstElementChild, backup=$('sd-backup').checked;
+  const add=(m,c)=>{ const li=document.createElement('li'); li.textContent=m; if(c) li.style.color=c; log.appendChild(li); };
+  log.innerHTML=''; log.hidden=false; prog.hidden=false; bar.style.width='0';
+  $('sd-write').disabled=true;
+  const demo = K.mode==='demo', sub = BACKUP_DIR+'/'+stamp();
+  let bdir=null, ok=0, fail=0;
+  try{
+    if (!demo){
+      if ((await K.dir.requestPermission({mode:'readwrite'}))!=='granted'){ add('Schreiben auf die Karte nicht erlaubt.','var(--err)'); return; }
+      if (backup){ bdir=await (await K.dir.getDirectoryHandle(BACKUP_DIR,{create:true})).getDirectoryHandle(sub.split('/')[1],{create:true}); }
+    }
+    for (let n=0;n<sel.length;n++){
+      const it=sel[n];
+      try{
+        if (!demo){
+          if (bdir) await writeFile(bdir, it.name, it.buf);              // 1. Original sichern
+          await writeFile(K.dir, it.outName, it.out.wav);                 // 2. korrigiert schreiben
+          if (it.outName!==it.name) await K.dir.removeEntry(it.name);     // 3. alte Datei (z.B. .mp3) weg
+        }
+        add(`${it.outName}${it.outName!==it.name?` (vorher ${it.name})`:''}: korrigiert${backup?', Original gesichert':''}`); ok++;
+      }catch(e){ add(`${it.name}: Fehler beim Schreiben (${e && e.message || e})`,'var(--err)'); fail++; }
+      bar.style.width=((n+1)/sel.length*100)+'%';
+      await new Promise(r=>setTimeout(r, demo?120:0));
+    }
+    add(`${demo?'Beispiel, nichts wirklich geschrieben. ':''}Fertig: ${ok} Datei${ok===1?'':'en'} korrigiert${fail?`, ${fail} Fehler`:''}.${backup?` Originale in ${sub}.`:''}`, fail?'var(--err)':'var(--ok)');
+    if (sel.some(it=>it.outName!==it.name)) add('Dateien mit neuem Namen im Modul (Tab „Speicher“ oder Lua) dem Platz neu zuweisen.','var(--warn)');
+    add('Karte im PC „Auswerfen“, dann ins Modul stecken.');
+    // Karte neu einlesen, damit die Tabelle den neuen Stand zeigt
+    if (!demo){
+      const entries=[];
+      for await (const [name,h] of K.dir.entries()){ const sk=sdSplit(name,h.kind==='directory'); entries.push(sk || {name, file:await h.getFile()}); }
+      const keep=log.innerHTML; await sdLoad(entries,'rw',K.label,K.dir); log.innerHTML=keep; log.hidden=false;
+    }
+  } finally { sdRender(); }
+});
+
+// ---------- Beispielkarte (fuer die Vorschau): typische Fehler, die auf Karten vorkommen ----------
+function wavOf(chs, rate, bits, float){
+  const nc=chs.length, n=chs[0].length, bps=bits/8, data=n*nc*bps;
+  const b=new ArrayBuffer(44+data), v=new DataView(b), w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+  w(0,'RIFF'); v.setUint32(4,36+data,true); w(8,'WAVE'); w(12,'fmt '); v.setUint32(16,16,true);
+  v.setUint16(20,float?3:1,true); v.setUint16(22,nc,true); v.setUint32(24,rate,true); v.setUint32(28,rate*nc*bps,true);
+  v.setUint16(32,nc*bps,true); v.setUint16(34,bits,true); w(36,'data'); v.setUint32(40,data,true);
+  let o=44; const cl=x=>Math.max(-1,Math.min(1,x));
+  for (let i=0;i<n;i++) for (let c=0;c<nc;c++){ const x=cl(chs[c][i]);
+    if (float){ v.setFloat32(o,x,true); o+=4; }
+    else if (bits===8){ v.setUint8(o,Math.round(x*127)+128); o+=1; }
+    else if (bits===16){ v.setInt16(o,Math.round(x*32767),true); o+=2; }
+    else { const s=Math.round(x*8388607); v.setUint8(o,s&255); v.setUint8(o+1,(s>>8)&255); v.setUint8(o+2,(s>>16)&255); o+=3; } }
+  return b;
+}
+const DEMO_MP3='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';
+function demoCard(){
+  const gen=(fs,sec,fn)=>{ const n=Math.round(fs*sec), x=new Float32Array(n); for(let i=0;i<n;i++) x[i]=fn(i/fs); return x; };
+  const env=(t,a,b,len)=>Math.min(1,t/a)*Math.min(1,Math.max(0,(len-t)/b));
+  let seed=777; const rnd=()=>{ seed=(seed*1103515245+12345)&0x7fffffff; return seed/0x3fffffff-1; };
+  const horn=(fs,sec,fA,fB,g)=>gen(fs,sec,t=>{ let v=0; for(const f of [fA,fB]) for(let h=1;h<=8;h++) v+=Math.sin(2*Math.PI*f*h*t)/h; return g*v*env(t,0.02,0.08,sec); });
+  const dcOff=x=>{ let m=0; for(const v of x) m+=v; m/=x.length; return x.map(v=>v-m); };
+  const motor=(fs,sec,rate,g)=>{ let lp=0; return dcOff(gen(fs,sec,t=>{ const k=Math.floor(t*rate), q=(t*rate-k)/rate; const th=Math.sin(2*Math.PI*70*q)*Math.exp(-q/0.012); lp+=0.18*(rnd()*Math.exp(-q/0.006)-lp); return g*(th+0.9*lp); })); };
+  const out=[];
+  out.push({ name:'loop.wav', buf:wavOf([motor(44100,2,25,0.55)],44100,16) });
+  const st=gen(48000,1.6,t=>{ const r=8+14*t; return 1.4*Math.sin(2*Math.PI*60*t*(1+t))*env(t,0.05,0.1,1.6)+0.4*rnd()*Math.exp(-((t*r)%1)*6); });
+  out.push({ name:'start.wav', buf:wavOf([st, st.map(x=>x*0.9)],48000,16) });
+  out.push({ name:'shut.wav', buf:wavOf([motor(44100,1.2,12,0.5).map((x,i)=>x*Math.max(0,1-i/52920))],44100,8) });
+  const hu=horn(44100,1.4,420,525,0.3); out.push({ name:'Hupe laut.wav', buf:wavOf([hu,hu],44100,32,true) });
+  out.push({ name:'Glocke.mp3', buf:Uint8Array.from(atob(DEMO_MP3),c=>c.charCodeAt(0)).buffer });
+  out.push({ name:'Ansage_Hafen.wav', buf:wavOf([gen(22050,1.8,t=>0.12*Math.sin(2*Math.PI*(300+80*Math.sin(2*Math.PI*4*t))*t)*(0.6+0.4*Math.sin(2*Math.PI*3*t))*env(t,0.3,0.3,1.8)+0.03)],22050,16) });
+  out.push({ name:'Rueckfahrwarner.wav', buf:wavOf([gen(44100,2,t=>{ const ph=t%1; return ph<0.5?0.89*Math.sin(2*Math.PI*1000*t)*env(ph,0.005,0.005,0.5):0; })],44100,16) });
+  out.push({ name:'Nebelhorn.wav', buf:wavOf([horn(96000,2.2,110,138,0.25)],96000,24) });
+  out.push({ name:'cfgbkup/', ignore:true }, { name:'System Volume Information/', ignore:true }, { name:'._loop.wav', ignore:true }, { name:'liesmich.txt', ignore:true });
+  return out;
+}
+$('sd-demo').addEventListener('click',()=>sdLoad(demoCard(),'demo','Beispielkarte'));
+
+window.__sa = S; window.__sd = K; // fuer Tests
 </script>
