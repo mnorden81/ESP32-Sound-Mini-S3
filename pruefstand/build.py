@@ -62,7 +62,12 @@ def opt_return(text, fname):
 def sport_over(rc):
     """RC_Common 1.6.0: S.Port-Listen fuer Lua/API (leer bei aelteren Kopien)"""
     sp = RC_SPORT_CACHE.get(rc) or {}
-    return {k + '()': v for k, v in sp.items() if k in ('sportPollOptions', 'sportSourceOptions')}
+    o = {k + '()': v for k, v in sp.items() if k in ('sportPollOptions', 'sportSourceOptions')}
+    # RC_Common 1.8.0: Leckagesensor-JSON aus leak_sensor.cpp (Werkseinstellung)
+    if os.path.exists(os.path.join(rc, 'leak_sensor.h')):
+        o['leakConfigJson()'] = '"leak_mode":0,"leak_sec":3,"leak_tid":5,"leak_thr":4'
+        o['leakStatusJson()'] = '"leak":{"state":"trocken","alarm":false,"wet":false,"mv":3150,"wet_count":0,"alarms":0}'
+    return o
 
 
 def rc_common_js(rc):
@@ -98,6 +103,15 @@ def rc_common_js(rc):
         RC_SPORT_CACHE[rc] = {'sportPollOptions': ids, 'sportSourceOptions': src}
         head += "var RC_SPORT_IDS='%s';var RC_SPORT_POLL=[%s];var RC_SPORT_SRC='%s';" % (
             ids, ','.join(map(str, polls)), src)
+    # RC_Common 1.8.0: Leckagesensor-Auswahllisten, App-Bereich fuer OTA
+    lp = os.path.join(rc, 'leak_sensor.h')
+    if os.path.exists(lp):
+        lh = rd(lp)
+        lm = re.search(r'LEAK_MODE_OPTIONS\s*=\s*"([^"]*)"', lh)
+        lt = re.search(r'LEAK_THR_OPTIONS\s*=\s*"([^"]*)"', lh)
+        if lm and lt:
+            head += "var RC_LEAK_MODES='%s';var RC_LEAK_THR='%s';" % (lm.group(1), lt.group(1))
+        head += "var RC_OTA_MAX=%d;" % 0x140000
     head += "\n"
     return head + js, ver, roles, bauds
 

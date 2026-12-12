@@ -18,7 +18,8 @@ static constexpr uint8_t UROLE_CRSF  = 1;   // Modulkette (CRSF-Router), nur wen
 static constexpr uint8_t UROLE_SPORT = 2;   // FrSky S.Port Master (FLVSS/MLVSS LiPo-Zellen)
 static constexpr uint8_t UROLE_GPS   = 3;   // NMEA-GPS (CRSF-GPS-Telemetrie)
 static constexpr uint8_t UROLE_RAW   = 4;   // UART offen, Firmware wertet nichts aus
-static constexpr uint8_t UROLE_COUNT = 5;
+static constexpr uint8_t UROLE_LECK  = 5;   // Leckagesensor (Wasserfuehler an RX, optional TX als Versorgung), seit 1.8.0
+static constexpr uint8_t UROLE_COUNT = 6;
 
 // Anzeigename ("Aus" auch fuer ungueltige Werte)
 const char* uartRoleName(uint8_t role);

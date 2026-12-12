@@ -4,6 +4,7 @@
 #include "CRSF_ESP32/crsf_esp32.h"
 #include "sport_lipo.h"
 #include "gps_speed.h"
+#include "leak_sensor.h"
 
 void uartPortsBegin(UartPort* ports, uint8_t count, CRSF& crsf, bool crsfBus) {
     if (count > 2) count = 2;
@@ -37,11 +38,14 @@ void uartPortsBegin(UartPort* ports, uint8_t count, CRSF& crsf, bool crsfBus) {
             case UROLE_SPORT: sportLipoInit(p.ser, p.rx, p.tx, p.baud); break;
             case UROLE_GPS:   gpsSpeedInit(p.ser, p.rx, p.tx, p.baud); break;
             case UROLE_RAW:   p.ser->begin(p.baud, SERIAL_8N1, p.rx, p.tx); break;
+            case UROLE_LECK:  leakInit(p.rx, p.tx); break;   // UART bleibt aus, Pins als GPIO
             default: break;
         }
         if (!p.ser) continue;
         Serial.printf("%s: %s", p.name, uartRoleName(p.activeRole));
-        if (p.activeRole != UROLE_OFF) {
+        if (p.activeRole == UROLE_LECK) {
+            Serial.printf(" (Fuehler-Signal an RX=%d, TX=%d nur als Versorgung)", p.rx, p.tx);
+        } else if (p.activeRole != UROLE_OFF) {
             if (p.baud == UART_BAUD_AUTO) Serial.printf(" (RX=%d TX=%d, Baudrate automatisch)", p.rx, p.tx);
             else Serial.printf(" (RX=%d TX=%d, %u Baud)", p.rx, p.tx, (unsigned)p.baud);
         }
@@ -54,6 +58,7 @@ void uartPortsBegin(UartPort* ports, uint8_t count, CRSF& crsf, bool crsfBus) {
 void uartPortsUpdate() {
     sportLipoUpdate();
     gpsSpeedUpdate();
+    leakUpdate();
 }
 
 void uartPortsTelemetry(CRSF& crsf) {
@@ -65,6 +70,7 @@ void uartPortsTelemetry(CRSF& crsf) {
         if (lipoSensor[0].online) sportSendCellsTelemetry(crsf, 0);
         if (lipoSensor[1].online) sportSendCellsTelemetry(crsf, 1);
     }
+    leakTelemetry(crsf);   // 1x pro Sekunde, nur bei Rolle Leck
     if (gpsIsActive()) {
         uint16_t gspd = (uint16_t)(gpsGetSpeedKmh() * 10.0f);   // CRSF: km/h * 10
         crsf.send_tele_GPS(gpsGetLatE7(), gpsGetLonE7(), gspd,

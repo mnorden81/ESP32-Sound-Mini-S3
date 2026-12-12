@@ -6,7 +6,7 @@
       "name": "Sound Mini",
       "dir": "firmware/ESP32_Sound_Mini_S3",
       "page": {
-        "file": "WebServerManager.cpp",
+        "file": "webpage.h",
         "var": "RCSOUND_HTML"
       },
       "mock": "mock_sound.js",
@@ -15,10 +15,12 @@
         "files": [
           "src/RC_Common/*.h",
           "src/RC_Common/factory_reset.cpp",
+          "src/RC_Common/leak_sensor.cpp",
           "*.h",
           "*.cpp",
           "*.ino",
-          "!XT_I2S*"
+          "!XT_I2S*",
+          "!webpage*"
         ],
         "expect_max": "CRSF_PARAM_COUNT"
       },

@@ -19,6 +19,7 @@
 #include "status_led.h"
 #include "settings_common.h"
 #include "config_backup.h"
+#include "leak_sensor.h"
 
 class FakeStream : public Stream {
 public:
@@ -34,7 +35,7 @@ void tearDown() {}
 // ── UART-Rollen ─────────────────────────────────────────────────────────
 
 void test_role_names_and_options() {
-    TEST_ASSERT_EQUAL_STRING("Aus;CRSF;S.Port;GPS;Raw", uartRoleOptions());
+    TEST_ASSERT_EQUAL_STRING("Aus;CRSF;S.Port;GPS;Raw;Leck", uartRoleOptions());
     TEST_ASSERT_EQUAL_STRING("GPS", uartRoleName(UROLE_GPS));
     TEST_ASSERT_EQUAL_STRING("Aus", uartRoleName(99));
     TEST_ASSERT_EQUAL_UINT8(UROLE_COUNT, LuaMenu::optionCount(uartRoleOptions()));
@@ -408,6 +409,47 @@ void test_sport_source() {
     TEST_ASSERT_EQUAL_UINT8(7, sportSourceClamp(7));
 }
 
+
+// 1.8.0: Leckagesensor - Sanitize, Schwelle, Lua-Felder
+static LeakConfig tLeak = LEAK_DEFAULT;
+static int tLeakSaves = 0;
+static bool tLeakSel = false;
+static void tLeakSave() { tLeakSaves++; }
+static bool tLeakSelected() { return tLeakSel; }
+void test_leak_sanitize_and_threshold() {
+    LeakConfig c = {7, 0, 40, 9};
+    leakSanitize(c);
+    TEST_ASSERT_EQUAL_UINT8(0, c.mode);
+    TEST_ASSERT_EQUAL_UINT8(LEAK_DEFAULT.alarmSec, c.alarmSec);
+    TEST_ASSERT_EQUAL_UINT8(LEAK_DEFAULT.teleId, c.teleId);
+    TEST_ASSERT_EQUAL_UINT8(LEAK_DEFAULT.thr, c.thr);
+    TEST_ASSERT_EQUAL_INT32(0, leakThrMilliVolts(0));
+    TEST_ASSERT_EQUAL_INT32(1000, leakThrMilliVolts(1));
+    TEST_ASSERT_EQUAL_INT32(2500, leakThrMilliVolts(4));
+    TEST_ASSERT_EQUAL_INT32(3000, leakThrMilliVolts(5));
+    TEST_ASSERT_EQUAL_INT32(0, leakThrMilliVolts(6));
+    TEST_ASSERT_EQUAL_UINT8(LEAK_THR_COUNT, LuaMenu::optionCount(LEAK_THR_OPTIONS));
+}
+void test_leak_lua_fields() {
+    static LuaItem items[LEAK_LUA_FIELDS];
+    LuaMenu m(items, LEAK_LUA_FIELDS);
+    static const LeakLuaHooks h = {&tLeak, tLeakSave, tLeakSelected};
+    leakLuaAdd(m, 42, 20, &h);
+    TEST_ASSERT_EQUAL_UINT8(LEAK_LUA_FIELDS, m.size());
+    TEST_ASSERT_EQUAL_UINT8(47, m.maxId());
+    char buf[LUA_VIEW_BUF];
+    tLeakSel = false;
+    TEST_ASSERT_TRUE(m.viewOf(*m.find(42), buf).hidden);
+    tLeakSel = true;
+    TEST_ASSERT_FALSE(m.viewOf(*m.find(42), buf).hidden);
+    TEST_ASSERT_EQUAL_STRING("nach Neustart aktiv", m.viewOf(*m.find(45), buf).text);
+    TEST_ASSERT_TRUE(m.write(47, 2));
+    TEST_ASSERT_EQUAL_UINT8(2, tLeak.thr);
+    TEST_ASSERT_TRUE(m.write(42, 1));
+    TEST_ASSERT_EQUAL_UINT8(1, tLeak.mode);
+    TEST_ASSERT_EQUAL_INT(2, tLeakSaves);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_sport_poll_ids);
@@ -434,6 +476,8 @@ int main(int, char**) {
     RUN_TEST(test_backup_names);
     RUN_TEST(test_backup_rejects_foreign_names);
     RUN_TEST(test_backup_prune_per_kind);
+    RUN_TEST(test_leak_sanitize_and_threshold);
+    RUN_TEST(test_leak_lua_fields);
     return UNITY_END();
 }
 

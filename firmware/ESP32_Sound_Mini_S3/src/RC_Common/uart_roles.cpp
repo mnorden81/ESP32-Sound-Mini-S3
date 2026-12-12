@@ -1,13 +1,13 @@
 // uart_roles.cpp - RC_Common, siehe uart_roles.h
 #include "uart_roles.h"
 
-static const char* const ROLE_NAMES[UROLE_COUNT] = {"Aus", "CRSF", "S.Port", "GPS", "Raw"};
+static const char* const ROLE_NAMES[UROLE_COUNT] = {"Aus", "CRSF", "S.Port", "GPS", "Raw", "Leck"};
 
 const char* uartRoleName(uint8_t role) {
     return role < UROLE_COUNT ? ROLE_NAMES[role] : ROLE_NAMES[UROLE_OFF];
 }
 
-const char* uartRoleOptions() { return "Aus;CRSF;S.Port;GPS;Raw"; }
+const char* uartRoleOptions() { return "Aus;CRSF;S.Port;GPS;Raw;Leck"; }
 
 uint8_t uartRoleClamp(int raw) {
     return (raw >= 0 && raw < UROLE_COUNT) ? (uint8_t)raw : UROLE_OFF;
@@ -24,7 +24,7 @@ uint32_t uartRoleDefaultBaud(uint8_t role) {
 }
 
 bool uartRoleSingleInstance(uint8_t role) {
-    return role == UROLE_SPORT || role == UROLE_GPS || role == UROLE_RAW;
+    return role == UROLE_SPORT || role == UROLE_GPS || role == UROLE_RAW || role == UROLE_LECK;
 }
 
 uint8_t uartRoleResolveSecond(uint8_t first, uint8_t second, bool* duplicate) {
