@@ -26,6 +26,7 @@
 // 4 = GPS) werden beim ersten Start einmalig umgerechnet.
 #include "src/RC_Common/uart_roles.h"
 #include "src/RC_Common/funk_link.h"   // v0.14: FunkConfig
+#include "src/RC_Common/leak_sensor.h" // v0.21: Leckagesensor
 
 // Motor(0) + 4 Zusatzsounds = 5 Slots.
 static constexpr int RCSOUND_NUM_SOUNDS = 4;
@@ -97,6 +98,7 @@ struct ConfigData {
     // 1 = Kabel + Funk (Zentrale), 2 = Funk (Teilnehmer). Wirkt nach Neustart.
     uint8_t    FunkMode;
     FunkConfig Funk;             // Kennung, Kanal, Leistung, Rate, Rueckkanal
+    LeakConfig Leak;             // v0.21: Leckagesensor (Rolle Leck), NVS lk*
 
     // v0.12: Dateiname je Platz (ohne "/"), siehe SND_FILE_SLOTS oben.
     // Werkseinstellung: loop.wav, shut.wav, start.wav, sound1.wav ...

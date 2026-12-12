@@ -332,6 +332,32 @@ PST.soundCore = function (o) {
   S.lua.views.luaViewSport = function (it, v) { if (!(o.sportSel ? o.sportSel() : (o.sport && o.sport()))) v.hidden = true; };
   return S;
 };
+// Leckagesensor (RC_Common 1.8.0, leak_sensor.h): Lua-Felder aus leakLuaAdd()
+// und Zustand "leak" fuer die Statusantwort. o: { cfg: {leak_mode, leak_sec,
+// leak_tid, leak_thr}, selected(): ein Port hat die Rolle Leck, active():
+// Sensor laeuft (Rolle beim Start), adc(): RX-Pin mit ADC }
+PST.leak = function (o) {
+  var testUntil = 0, K = ['leak_mode', 'leak_sec', 'leak_tid', null, 'leak_thr'];
+  function test() { return Date.now() < testUntil; }
+  function status() {
+    if (!o.active()) return undefined;
+    var wet = Math.floor(Date.now() / 10000) % 2 === 1, mv = wet ? 1100 : 3150;
+    var al = wet || test();
+    return { state: test() ? 'TEST-ALARM' : wet ? 'LECK-ALARM' : 'trocken', alarm: al, wet: wet, mv: o.adc() ? mv : -1, wet_count: wet ? 5 : 0, alarms: 1 };
+  }
+  return {
+    status: status,
+    test: function (v) { testUntil = v ? Date.now() + 10000 : 0; },
+    lua: {
+      get: { luaLeakGet: function (i) { return i === 3 ? (test() ? 1 : 0) : o.cfg[K[i]]; } },
+      set: { luaLeakSet: function (i, v) { if (i === 3) { testUntil = v ? Date.now() + 10000 : 0; return; } o.cfg[K[i]] = v; } },
+      views: {
+        luaLeakView: function (it, v) { if (!o.selected()) v.hidden = true; },
+        luaLeakViewState: function (it, v) { if (!o.selected()) v.hidden = true; var s = status(); v.text = s ? s.state : 'nach Neustart aktiv'; }
+      }
+    }
+  };
+};
 // Werkseinstellung (RC_Common 1.7.0, factory_reset.h): /api/factory,
 // /api/factory/reset, /api/factory/undo und der Lua-Ordner "Werkseinstellung".
 // o: { save(): Kopie des Zustands, load(kopie), reset(): Werkseinstellung

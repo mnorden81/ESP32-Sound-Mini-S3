@@ -29,6 +29,9 @@ jobs:
         run: cd "$RC_COMMON" && sha256sum -c --quiet MANIFEST.sha256
       - name: Host-Tests
         run: sh "$RC_COMMON/tests/run_tests.sh"
+      # v0.21: Weboberflaeche wird gzip-komprimiert gesendet (webpage_gz.h)
+      - name: Weboberflaeche komprimiert aktuell (webpage_gz.h)
+        run: python3 tools/webpage_gz.py --check
 
   build-arduino:
     name: Build firmware (Arduino, ${{ matrix.board }})

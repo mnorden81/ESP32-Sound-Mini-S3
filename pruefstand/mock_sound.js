@@ -14,6 +14,11 @@ PST.register('mock_sound', function (variant, ctx) {
   var snd = PST.soundCore({ C: C, store: 'Flash', total: C.settings.storage_total, version: C.version,
     sport: function () { return boot.portb === 2 || boot.portc === 2; },
     sportSel: function () { return C.settings.portb_role === 2 || (!!K.HAS_PORT_C && C.settings.portc_role === 2); } });
+  // v0.21: Rolle Leck (5) an Port B/C, aktiv erst nach Neustart. ADC nur auf dem S3.
+  var leak = PST.leak({ cfg: C.settings,
+    selected: function () { return C.settings.portb_role === 5 || (!!K.HAS_PORT_C && C.settings.portc_role === 5); },
+    active: function () { return boot.portb === 5 || boot.portc === 5; },
+    adc: function () { return !!K.HAS_PORT_C; } });
   var common = PST.common({
     name: function () { return C.wifi.device; }, addr: function () { return C.settings.modul_adr; },
     funkRole: function () { return boot.funk === 1 ? 'Zentrale' : (boot.funk === 2 ? 'Teilnehmer' : null); },
@@ -37,6 +42,7 @@ PST.register('mock_sound', function (variant, ctx) {
     d.wifi = { active: apActive, bus_ok: true };
     if (boot.portb === 2 || boot.portc === 2) { d.sport_active = true; d.sport.total_v = 11.82; d.sport.min_cell = 3.93; d.sport.cells = 3; d.sport.soc = 78;
       d.sport.packs[0] = { online: true, cells: 3, total: 11.82, min: 3.93, cv: [3.95, 3.94, 3.93, 0, 0, 0] }; }
+    var lk = leak.status(); if (lk) d.leak = lk;   // v0.21
     if (boot.portb === 3 || boot.portc === 3) d.gps = { active: 1, speed: 12.4, sats: 9, fix: 1, baud: 9600, auto: 1, locked: 1, pinConflict: 0 };
     return d;
   }
@@ -54,6 +60,7 @@ PST.register('mock_sound', function (variant, ctx) {
     'POST /api/config': function (q, b) {
       // Feldnamen wie handleApiConfigPost(): flach, Funk als funk_*
       var d = PST.parseBody(b), rest = {};
+      if (d.leak_test != null) { leak.test(+d.leak_test); delete d.leak_test; }   // v0.21
       Object.keys(d).forEach(function (k) { var f = /^funk_(.*)$/.exec(k); if (f) C.funk[f[1]] = +d[k]; else rest[k] = d[k]; });
       M.apply(JSON.stringify(rest));
       return PST.json({ ok: true });
@@ -73,7 +80,7 @@ PST.register('mock_sound', function (variant, ctx) {
     get pwr() { return C.funk.pwr; }, set pwr(v) { C.funk.pwr = v; }, get rate() { return C.funk.rate; }, set rate(v) { C.funk.rate = v; },
     get back() { return !!C.funk.back; }, set back(v) { C.funk.back = v ? 1 : 0; } };
   var MB = 1048576;
-  var lua = PST.mergeLua({ get: {}, set: {}, views: {} }, snd.lua, factory.lua, {
+  var lua = PST.mergeLua({ get: {}, set: {}, views: {} }, snd.lua, factory.lua, leak.lua, {
     get: {
       luaGetModAdr: function () { return C.settings.modul_adr; }, luaGetGroupAdr: function (a) { return C.settings['mkan_adr' + a]; },
       luaGetPortRole: function (a) { return a ? C.settings.portc_role : C.settings.portb_role; },
