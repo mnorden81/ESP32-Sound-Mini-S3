@@ -1,7 +1,7 @@
 # Soundmodul Mini (S3 und C3)
 
 Kompaktes Soundmodul für Motorgeräusche und Effekte auf Basis ESP32-S3-Zero (ESP32-S3FH4R2, 4 MB Flash, 2 MB PSRAM). Seit v0.09 läuft derselbe Code auch auf dem **ESP32-C3 Pro Mini** (4 MB Flash, kein PSRAM), siehe [ESP32-C3 Pro Mini](#esp32-c3-pro-mini).
-Abgeleitet von [ESP32-RC-Sound V7](https://github.com/mnorden81/mnorden81-ESP32-Sound-bidirectional_code), reduziert auf:
+Abgeleitet von [ESP32-RC-Sound V7](https://github.com/mnorden81/ESP32-Sound-Basis_Ziege-One), reduziert auf:
 
 - **Eingang:** nur CRSF (Port A), busbasiert
 - **Sounds:** Motor (Start/Loop/Stopp) + 4 Zusatzsounds
@@ -66,6 +66,8 @@ Module mit älterer Firmware behalten ihre Sounds: `loop.wav`, `shut.wav`, `star
 
 Die Sounds liegen im Flash (LittleFS). Das Mini hat keine SD-Karte, die Auswahl Auto/Flash/SD gibt es seit v0.04 nicht mehr.
 
+**WAV-Prüfung und Löschschutz (ab v0.17):** Die Weboberfläche prüft beim Hochladen den Dateianfang und lehnt Dateien ab, die das Modul nicht abspielen kann (MP3 mit .wav-Endung, komprimiert, 24/32 Bit, mehr als 2 Kanäle, über 48 kHz, zu groß für den freien Speicher). Eine Datei, die noch auf einem Platz liegt, zeigt im Tab „Speicher“ „Belegt“ statt „Löschen“ und lässt sich nur über „Plätze leeren und löschen“ entfernen. Passende Dateien erzeugt die [Sound-Aufbereitung](#sound-aufbereitung-im-browser).
+
 Sounds ins Flash bringen:
 
 1. Web-UI: Tab „Speicher“, „Motor“ oder „Sounds“ → WAV hochladen
@@ -75,32 +77,26 @@ Konfigurations-Backups liegen ab v0.04 im Flash (Weboberfläche, Karte „Konfig
 
 ## Firmware flashen
 
-Es gibt drei Wege. Ein neues Modul wird einmal per USB geflasht (Weg 1 oder Weg 2), danach geht jedes Update bequem per WLAN (Weg 3).
+Es gibt vier Wege. Ein neues Modul wird einmal per USB geflasht (am einfachsten mit Weg 1), danach geht jedes Update bequem per WLAN (Weg 3).
 
 | Weg | Braucht | Einstellungen im Modul |
 |---|---|---|
-| 1. Fertige Datei aus GitHub + Web-Flasher | nur Chrome oder Edge | werden **gelöscht** |
+| 1. PiperPilot Web-Flasher | nur Chrome oder Edge | bleiben erhalten (beim Installieren „nicht löschen“ wählen) |
 | 2. Arduino IDE | Arduino IDE 2.x | bleiben erhalten |
 | 3. Update per WLAN | Handy oder PC mit WLAN | bleiben erhalten |
+| 4. Datei aus GitHub Actions + esptool-js | Chrome oder Edge, GitHub-Konto | werden **gelöscht** |
 
 Derselbe Sketch läuft auf dem ESP32-S3-Zero und dem ESP32-C3 Pro Mini, `pins.h` wählt die Pins nach dem Board. Unterschiede stehen jeweils dabei.
 
-### Weg 1: Fertige Firmware aus GitHub (ohne Arduino IDE)
+### Weg 1: PiperPilot Web-Flasher (am einfachsten)
 
-GitHub baut die Firmware bei jeder Änderung automatisch (Workflow „CI“).
+1. Modul mit einem USB-**Datenkabel** an den PC stecken (kein reines Ladekabel).
+2. In **Chrome** oder **Edge** den [PiperPilot Web-Flasher](https://mnorden81.github.io/PiperPilot-Web-Flasher/) öffnen (Firefox geht nicht).
+3. Bei **Sound Mini** das Board **ESP32-S3-Zero bzw. ESP32-C3 Pro Mini** wählen, **Installieren** klicken und den COM-Port des Moduls wählen.
+4. Fragt der Flasher, ob das Modul gelöscht werden soll („Erase device“), **nicht löschen** wählen: Einstellungen und alle Sounds im Flash bleiben erhalten. Löschen setzt alles auf Werkseinstellung (bei einem neuen Modul egal).
+5. Warten, bis die Installation fertig gemeldet wird. Fertig.
 
-1. Auf GitHub angemeldet sein (sonst gibt es keinen Download-Knopf).
-2. In diesem Repo oben auf **Actions** klicken, links den Workflow **CI** wählen.
-3. Den obersten Lauf mit grünem Haken öffnen (Branch `main`).
-4. Ganz unten unter **Artifacts** **sound-mini-s3-firmware** (ESP32-S3-Zero) bzw. **sound-mini-c3-firmware** (ESP32-C3 Pro Mini) herunterladen und die ZIP-Datei entpacken. Darin liegen u. a. `ESP32_Sound_Mini_S3.ino.merged.bin` (Komplett-Image für USB) und `ESP32_Sound_Mini_S3.ino.bin` (nur für Weg 3).
-   Steht dort nichts (Artefakte werden nach 90 Tagen gelöscht): rechts oben **Run workflow** → **Run workflow** klicken, nach ca. 3 Minuten ist ein neuer Lauf fertig.
-5. Modul mit einem USB-C-**Datenkabel** an den PC stecken (kein reines Ladekabel). Ein Treiber ist unter Windows 10/11 nicht nötig. Die BOOT-Taste dabei **nicht** drücken.
-6. In **Chrome** oder **Edge** die Seite https://espressif.github.io/esptool-js/ öffnen (Espressif-Web-Flasher, Firefox geht nicht).
-7. **Connect** klicken und den COM-Port des Moduls wählen. Klappt das nicht: Baudrate oben auf `115200` stellen und das Modul mit der BOOT-Taste in den Flash-Modus bringen (siehe Weg 2, „Wenn das Hochladen nicht klappt“).
-8. Unter **Flash Address** `0x0` eintragen, mit **Datei auswählen** die `.merged.bin` wählen, dann **Program** klicken.
-9. Wenn unten „Leaving…“ steht, das USB-Kabel kurz abziehen und wieder einstecken. Fertig.
-
-> **Achtung:** Das Komplett-Image überschreibt den ganzen Flash (4 MB). Alle Einstellungen, Backups und **alle Sounds im Flash** sind danach weg. Vorher in der Weboberfläche die Einstellungen als Datei sichern (Karte **Konfiguration sichern / wiederherstellen** → „Export“; die WAV-Dateien am PC aufheben und danach wieder hochladen) und hinterher dort wieder importieren. Wer die Einstellungen behalten will, nimmt Weg 2 oder 3.
+Der Web-Flasher bietet immer das [neueste freigegebene Release](https://github.com/mnorden81/ESP32-Sound-Mini-S3/releases/latest) an. Der Knopf **Vorschau** daneben zeigt Weboberfläche und Lua-Menü dieser Version im Browser. Findet der Flasher das Modul nicht: Modul mit der BOOT-Taste in den Flash-Modus bringen (siehe Weg 2, „Wenn das Hochladen nicht klappt“).
 
 ### Weg 2: Arduino IDE
 
@@ -136,12 +132,29 @@ GitHub baut die Firmware bei jeder Änderung automatisch (Workflow „CI“).
 
 ### Weg 3: Update per WLAN (OTA)
 
-1. Die Datei `ESP32_Sound_Mini_S3.ino.bin` besorgen: aus GitHub (Weg 1, Schritte 1–4) oder in der Arduino IDE mit **Sketch → Kompilierte Binärdatei exportieren** (liegt dann im Sketch-Ordner unter `build/`). Nicht die `.merged.bin` nehmen.
+1. Die Datei `ESP32_Sound_Mini_S3.ino.bin` besorgen: aus dem [neuesten Release](https://github.com/mnorden81/ESP32-Sound-Mini-S3/releases/latest) (Datei `esp32s3-app.bin` bzw. `esp32c3-app.bin`), aus Weg 4 (Schritte 1–4) oder in der Arduino IDE mit **Sketch → Kompilierte Binärdatei exportieren** (liegt dann im Sketch-Ordner unter `build/`). Nicht die `.merged.bin` nehmen.
 2. WLAN des Moduls einschalten (ab Werk immer an, sonst siehe [WLAN einschalten](#wlan-einschalten)). Name **Sound-Mini**, Passwort `123456789`.
 3. Mit Handy oder PC in dieses WLAN gehen und im Browser http://192.168.1.1 öffnen.
 4. Karte **Firmware-Update (OTA)**: die `.bin`-Datei auswählen und hochladen. Das Modul startet danach neu, die Einstellungen bleiben erhalten.
 
 Schlägt das Update fehl, läuft die alte Firmware einfach weiter. Das Modul beim Update am besten über den Empfänger/BEC versorgen, nicht nur über einen schwachen USB-Anschluss.
+
+### Weg 4: Datei aus GitHub Actions (nur falls der Web-Flasher nicht geht)
+
+GitHub baut die Firmware bei jeder Änderung automatisch (Workflow „CI“).
+
+1. Auf GitHub angemeldet sein (sonst gibt es keinen Download-Knopf).
+2. In diesem Repo oben auf **Actions** klicken, links den Workflow **CI** wählen.
+3. Den obersten Lauf mit grünem Haken öffnen (Branch `main`).
+4. Ganz unten unter **Artifacts** **sound-mini-s3-firmware** (ESP32-S3-Zero) bzw. **sound-mini-c3-firmware** (ESP32-C3 Pro Mini) herunterladen und die ZIP-Datei entpacken. Darin liegen u. a. `ESP32_Sound_Mini_S3.ino.merged.bin` (Komplett-Image für USB) und `ESP32_Sound_Mini_S3.ino.bin` (nur für Weg 3).
+   Steht dort nichts (Artefakte werden nach 90 Tagen gelöscht): rechts oben **Run workflow** → **Run workflow** klicken, nach ca. 3 Minuten ist ein neuer Lauf fertig.
+5. Modul mit einem USB-C-**Datenkabel** an den PC stecken (kein reines Ladekabel). Ein Treiber ist unter Windows 10/11 nicht nötig. Die BOOT-Taste dabei **nicht** drücken.
+6. In **Chrome** oder **Edge** die Seite https://espressif.github.io/esptool-js/ öffnen (Espressif-Web-Flasher, Firefox geht nicht).
+7. **Connect** klicken und den COM-Port des Moduls wählen. Klappt das nicht: Baudrate oben auf `115200` stellen und das Modul mit der BOOT-Taste in den Flash-Modus bringen (siehe Weg 2, „Wenn das Hochladen nicht klappt“).
+8. Unter **Flash Address** `0x0` eintragen, mit **Datei auswählen** die `.merged.bin` wählen, dann **Program** klicken.
+9. Wenn unten „Leaving…“ steht, das USB-Kabel kurz abziehen und wieder einstecken. Fertig.
+
+> **Achtung:** Das Komplett-Image überschreibt den ganzen Flash (4 MB). Alle Einstellungen, Backups und **alle Sounds im Flash** sind danach weg. Vorher in der Weboberfläche die Einstellungen als Datei sichern (Karte **Konfiguration sichern / wiederherstellen** → „Export“; die WAV-Dateien am PC aufheben und danach wieder hochladen) und hinterher dort wieder importieren. Wer die Einstellungen behalten will, nimmt Weg 1, 2 oder 3.
 
 ### PlatformIO (für Entwickler)
 
@@ -268,7 +281,7 @@ Gehäuse für den C3 (31 × 24 × 18 mm, ESP-Seite oben, BOOT/RST über Führung
 
 ## Versionen
 
-Aktuell v0.13. Alle Versionen mit Änderungen: [CHANGELOG.md](CHANGELOG.md).
+Aktuell v0.20. Fertige Firmware: [PiperPilot Web-Flasher](https://mnorden81.github.io/PiperPilot-Web-Flasher/), Modul „Sound Mini“. Jede neue Version oben in der CHANGELOG.md wird beim Merge automatisch als Release für den Web-Flasher freigegeben. Alle Versionen mit Änderungen: [CHANGELOG.md](CHANGELOG.md).
 
 ## Ordner
 
