@@ -191,7 +191,7 @@ PST.common = function (o) {
   return {
     handle: function (m, path, q, body) {
       if (path === '/api/uartroles') return PST.json({ roles: [{ id: 0, name: 'Aus', baud: 0 }, { id: 1, name: 'CRSF', baud: 420000 },
-        { id: 2, name: 'S.Port', baud: 57600 }, { id: 3, name: 'GPS', baud: 1 }, { id: 4, name: 'Raw', baud: 115200 }],
+        { id: 2, name: 'S.Port', baud: 57600 }, { id: 3, name: 'GPS', baud: 1 }, { id: 4, name: 'Raw', baud: 115200 }, { id: 5, name: 'Leck', baud: 0 }],
         bauds: [1, 9600, 19200, 38400, 57600, 115200, 230400, 420000], auto: 1 });
       if (path === '/api/otaupdate') { PST.note('Firmware-Update simuliert: Modul würde jetzt neu starten.'); return PST.text('OK'); }
       if (path === '/api/backup/list') return PST.json({ ok: true, files: backups, free: 1048576 });
