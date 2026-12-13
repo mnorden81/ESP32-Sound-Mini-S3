@@ -901,19 +901,30 @@ void CRSF::send_param_response_CRSF_TEXT_SELECTION(
     // ----------------------------------------------------
     // 1. Payload vorbereiten (beliebige Länge möglich)
     // ----------------------------------------------------
-    uint8_t payload[256];
+    // Seit 1.2.2 (RC_Common 1.8.1): 512 Byte und Laengenpruefung. Vorher
+    // 256 Byte ohne Pruefung, die LiPo-Sensor-Felder (28 IDs, 320 Byte)
+    // schrieben ueber das Pufferende hinaus und zerstoerten den Stack.
+    // Mehr als 255 Chunks sind ohnehin nicht moeglich; zu lange Namen oder
+    // Optionen werden abgeschnitten statt den Speicher zu ueberschreiben.
+    static constexpr uint16_t PAYLOAD_MAX = 512;
+    uint8_t payload[PAYLOAD_MAX];
     uint16_t p = 0;
 
     payload[p++] = parent;
     payload[p++] = CRSF_TEXT_SELECTION | takeParamHiddenFlag();   // + Bit 7 versteckt
 
-    // Name
-    strcpy((char*)&payload[p], name);
-    p += strlen(name) + 1;
-
-    // Options
-    strcpy((char*)&payload[p], options);
-    p += strlen(options) + 1;
+    // Platz am Ende: Wert, min, max, default, units (5 Byte)
+    const uint16_t TAIL = 5;
+    auto putStr = [&](const char* s) {
+        size_t room = PAYLOAD_MAX - TAIL - p - 1;   // -1 fuer den Nullterminator
+        size_t l = s ? strlen(s) : 0;
+        if (l > room) l = room;
+        if (l) memcpy(&payload[p], s, l);
+        p += l;
+        payload[p++] = 0;
+    };
+    putStr(name);                                    // Name
+    putStr(options);                                 // Optionen
 
     // Werte
     payload[p++] = val;
@@ -1073,8 +1084,17 @@ void CRSF::send_param_response_CRSF_INFO(uint8_t param_id, uint8_t parent, const
 
     deviceReadReplyPending = false;
 
-    uint8_t len_name = strlen(name) + 1; // len + null terminator
-    uint8_t len_info = strlen(info) + 1; // len + null terminator
+    // Seit 1.2.2: Name und Text auf den 64-Byte-Frame begrenzen (vorher
+    // ohne Pruefung, ein zu langer Text haette den Stack ueberschrieben).
+    size_t ln = strlen(name), li = strlen(info);
+    if (ln > 40) ln = 40;
+    if (ln + li > 52) li = 52 - ln;
+    char nbuf[41], ibuf[53];
+    memcpy(nbuf, name, ln); nbuf[ln] = 0;
+    memcpy(ibuf, info, li); ibuf[li] = 0;
+    name = nbuf; info = ibuf;
+    uint8_t len_name = ln + 1; // len + null terminator
+    uint8_t len_info = li + 1; // len + null terminator
 
     uint8_t len = 8 + len_name + len_info;
     uint8_t packet[64];

@@ -15,6 +15,7 @@
 // PlatformIO kompilieren die Datei mit, ohne dieses Define bleibt sie leer.
 #ifdef RC_COMMON_HOST_TEST
 
+#include "uart_roles.h"
 #include <unity.h>
 #include <vector>
 #include <string>
@@ -287,6 +288,68 @@ static void test_text_selection_chunks(void) {
     TEST_ASSERT_EQUAL_STRING(opts.c_str(), (const char*)&payload[2 + 8]);
 }
 
+static void test_text_selection_long_lipo(void) {
+    // Seit 1.2.2 (RC_Common 1.8.1): Die LiPo-Sensor-Optionen (28 IDs) ergeben
+    // 320 Byte und passten nicht in den alten 256-Byte-Puffer. Jetzt kommen
+    // Name, alle Optionen und der Wert vollstaendig an.
+    crsf.setDeviceAddress(0xC4);
+    const char* opts = sportPollOptions();
+    TEST_ASSERT_TRUE(strlen(opts) > 256);
+    std::vector<uint8_t> payload;
+    int chunk = 0, remaining = -1;
+    do {
+        io.tx.clear();
+        io.feed(frame(CRSF_FRAMETYPE_PARAMETER_READ, {0xC4, 0xEF, 36, (uint8_t)chunk}, 0xEE));
+        crsf.read_packets(0);
+        crsf.send_param_response_CRSF_TEXT_SELECTION(36, 2, "LiPo Sensor 1", opts, 27, 0, 27);
+        TEST_ASSERT_TRUE(io.tx.size() <= 64);
+        assert_valid_frame(io.tx);
+        TEST_ASSERT_EQUAL_UINT8(36, io.tx[5]);
+        remaining = io.tx[6];
+        payload.insert(payload.end(), io.tx.begin() + 7, io.tx.end() - 1);
+        chunk++;
+    } while (remaining > 0 && chunk < 20);
+    TEST_ASSERT_EQUAL_INT(0, remaining);
+    TEST_ASSERT_EQUAL_STRING("LiPo Sensor 1", (const char*)&payload[2]);
+    size_t o = 2 + strlen("LiPo Sensor 1") + 1;
+    TEST_ASSERT_EQUAL_STRING(opts, (const char*)&payload[o]);
+    o += strlen(opts) + 1;
+    TEST_ASSERT_EQUAL_UINT32(o + 5, payload.size());
+    TEST_ASSERT_EQUAL_UINT8(27, payload[o]);       // Wert
+    TEST_ASSERT_EQUAL_UINT8(27, payload[o + 2]);   // max
+}
+
+static void test_text_selection_too_long_is_cut(void) {
+    // Ueberlange Optionen werden abgeschnitten, nie ueber den Puffer geschrieben
+    crsf.setDeviceAddress(0xC4);
+    std::string opts(700, 'x');
+    std::vector<uint8_t> payload;
+    int chunk = 0, remaining = -1;
+    do {
+        io.tx.clear();
+        io.feed(frame(CRSF_FRAMETYPE_PARAMETER_READ, {0xC4, 0xEF, 7, (uint8_t)chunk}, 0xEE));
+        crsf.read_packets(0);
+        crsf.send_param_response_CRSF_TEXT_SELECTION(7, 0, "Lang", opts.c_str(), 0, 0, 0);
+        TEST_ASSERT_TRUE(io.tx.size() <= 64);
+        assert_valid_frame(io.tx);
+        remaining = io.tx[6];
+        payload.insert(payload.end(), io.tx.begin() + 7, io.tx.end() - 1);
+        chunk++;
+    } while (remaining > 0 && chunk < 20);
+    TEST_ASSERT_EQUAL_INT(0, remaining);
+    TEST_ASSERT_EQUAL_UINT32(512, payload.size());
+    TEST_ASSERT_EQUAL_UINT8(0, payload[512 - 6]);  // Optionen sauber terminiert
+}
+
+static void test_info_is_cut_to_frame(void) {
+    crsf.setDeviceAddress(0xC4);
+    io.tx.clear();
+    std::string txt(100, 'y');
+    crsf.send_param_response_CRSF_INFO(9, 0, "Info", txt.c_str());
+    TEST_ASSERT_TRUE(io.tx.size() <= 64);
+    assert_valid_frame(io.tx);
+}
+
 // ── Router (seit 1.1.0) ────────────────────────────────────────────────
 
 static void test_router_forwards_rc_frames_down(void) {
@@ -412,6 +475,9 @@ int main(int, char**) {
     RUN_TEST(test_mwset_command_crc);
     RUN_TEST(test_mwprop_has_command_crc);
     RUN_TEST(test_text_selection_chunks);
+    RUN_TEST(test_text_selection_long_lipo);
+    RUN_TEST(test_text_selection_too_long_is_cut);
+    RUN_TEST(test_info_is_cut_to_frame);
     RUN_TEST(test_router_forwards_rc_frames_down);
     RUN_TEST(test_router_keeps_frames_for_own_address);
     RUN_TEST(test_router_forwards_up_and_detects_duplicate_address);
