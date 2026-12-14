@@ -305,6 +305,10 @@ GPL-3.0, wie das Ursprungsprojekt (enthält Code von XTronical).
 
 [Sound-Aufbereitung öffnen](https://raw.githack.com/mnorden81/ESP32-Sound-Mini-S3/main/werkzeuge/sound-aufbereitung.html#mini) – prüft Audiodateien (WAV, MP3, M4A …) und wandelt sie passend für dieses Modul um: Sound Mini S3 (MAX98357A, Flash-Speicher). Ohne Installation, auch am Handy; nichts wird hochgeladen, alles läuft im Browser. Die Dateien behalten ihren Namen (Umlaute und Leerzeichen werden wie im Modul ersetzt), die Zuordnung zum Sound-Platz geschieht im Modul im Tab „Speicher“. Oben lässt sich das Modul umstellen. Selbst erzeugte, rechtefreie Testsounds (Hupe, Blinker, Rückfahrwarner, Martinshorn, Motor-Leerlauf als Schleife, Sweep 40 Hz–16 kHz) gibt es per Knopf „Testsounds einfügen“ oder direkt in [`werkzeuge/testsounds/`](werkzeuge/testsounds/).
 
+## Funkspruch-Studio (eigene Sprüche erzeugen)
+
+[Anleitung Funkspruch-Studio](https://github.com/mnorden81/ESP32-Sound-Basis_Ziege-One/tree/main/werkzeuge/funkspruch-studio) (liegt im Repo ESP32-Sound-Basis_Ziege-One) – eigene Funksprüche und Durchsagen für Schiffsmodelle per Texteingabe erzeugen (lokal mit Piper und FFmpeg, Windows) und als WAV-Dateien exportieren. Für dieses Modul (Flash-Speicher ist knapp) die exportierten Dateien danach durch die [Sound-Aufbereitung](#sound-aufbereitung-im-browser) schicken: sie verkleinert sie auf 22050 Hz.
+
 ## Prüfstand (WebUI und Lua im Browser)
 
 In [`pruefstand/`](pruefstand/) liegt eine Seite, die die echte Weboberfläche und das Lua-Menü dieser Firmware im Browser zeigt (alle Varianten, Modul simuliert): [Prüfstand öffnen](https://raw.githack.com/mnorden81/ESP32-Sound-Mini-S3/main/pruefstand/pruefstand.html). Sie wird bei jeder Firmware-Änderung neu gebaut, die GitHub-Prüfung „Prüfstand" achtet darauf.
