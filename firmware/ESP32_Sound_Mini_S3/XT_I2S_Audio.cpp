@@ -615,7 +615,25 @@ void XT_Wav_Class::NextSample(int16_t *Left, int16_t *Right)
         // haelt BackSamples i.d.R. schon bereit, dann reicht ein guenstiger
         // memcpy-Tausch. Nur wenn der Task nicht hinterherkam, greift der
         // synchrone Pfad als Notfall-Rueckfall.
-        if (BackReady)
+        // v0.23: nahtlose Schleife (Idee aus Ziege-One V0.42). Bisher endete
+        // der Sound hier mit einem Null-Sample, der Mischer startete ihn erst
+        // im naechsten Takt neu und die Interpolation begann von vorn - an
+        // der Schleifenstelle fehlten Samples (Knacks/Sprung). Jetzt wird
+        // direkt zurueckgespult, der Ueberhang mitgenommen und das erste
+        // Sample der Datei im selben Takt an das letzte angeschlossen.
+        if (!BackReady && !BackRequested && TotalBytesRead >= DataSize && !Stopping && (RepeatForever || RepeatIdx > 0))
+        {
+            int64_t carry = SamplesDataIdx - (int64_t)LastNumBytesRead;
+            if (!RepeatForever)
+                RepeatIdx--;
+            if (sdMutex) xSemaphoreTake(sdMutex, portMAX_DELAY);
+            WavFile.seek(DataStart);
+            if (sdMutex) xSemaphoreGive(sdMutex);
+            TotalBytesRead = 0;
+            ReadFile();
+            SamplesDataIdx = (carry > 0 && carry + BytesPerSample <= (int64_t)LastNumBytesRead) ? carry : 0;
+        }
+        else if (BackReady)
         {
             // v0.15: den Ueberhang ueber das Pufferende mitnehmen statt bei 0
             // neu anzufangen - bei Speed > 1 (Motor-Drehzahl) gingen sonst an
@@ -631,7 +649,10 @@ void XT_Wav_Class::NextSample(int16_t *Left, int16_t *Right)
         }
         else
         {
-            XT_I2S_Class::NoteSdUnderrun();
+            // v0.23: am normalen Dateiende ist nichts mehr nachzuladen - das
+            // ist kein Unterlauf (wurde bisher bei jedem Sound-Ende gezaehlt)
+            if (TotalBytesRead < DataSize)
+                XT_I2S_Class::NoteSdUnderrun();
             ReadFile();
         }
 
@@ -675,7 +696,8 @@ void XT_Wav_Class::NextSample(int16_t *Left, int16_t *Right)
     }
     // Volumen wird im Mischer (MixSamples) angewendet, nicht mehr hier
 
-    if (TotalBytesRead >= DataSize && BackNumBytesRead == 0 && !BackReady && SamplesDataIdx + BytesPerSample >= LastNumBytesRead)
+    if (TotalBytesRead >= DataSize && BackNumBytesRead == 0 && !BackReady && SamplesDataIdx + BytesPerSample >= LastNumBytesRead
+        && (Stopping || !(RepeatForever || RepeatIdx > 0))) // v0.23: Schleife laeuft oben nahtlos weiter
     {
         Count = 0;
         SamplesDataIdx = 0;
@@ -908,6 +930,8 @@ void XT_I2S_Class::Play(XT_PlayListItem_Class *Sound, bool Mix, int16_t TheVolum
         StopAllSounds();
 
     Sound->NewSound = true;
+    Sound->Stopping = false; // v0.23: evtl. laufendes Ausblenden abbrechen
+    Sound->FadeLeft = 0;
     Sound->RepeatIdx = Sound->Repeat;
     if (TheVolume >= 0)
         Sound->Volume = TheVolume;
@@ -987,6 +1011,29 @@ void XT_I2S_Class::Stop(XT_PlayListItem_Class *Sound)
     // Listeninhalt. Nur entfernen, wenn der Sound wirklich noch verlinkt ist.
     if (AlreadyPlaying(Sound))
         RemoveFromPlayList(Sound);
+    Sound->Stopping = false;
+    Sound->FadeLeft = 0;
+}
+
+// v0.23: Sound weich ausblenden (Idee aus Ziege-One V0.42). Statt den Ton
+// mitten in der Welle abzuschneiden (hoerbares Knacken), regelt der Mischer
+// die Lautstaerke ueber FADE_SAMPLES (ca. 6 ms) auf 0 und nimmt den Sound
+// erst dann aus der Playliste. Playing bleibt bis dahin true - wer danach
+// auf !Playing wartet (z.B. Abstell-Sound, UnLoadWavFile), wartet die 6 ms mit.
+// Wiederholungen werden dabei nicht mehr gestartet.
+void XT_I2S_Class::StopFade(XT_PlayListItem_Class *Sound)
+{
+    PlaylistLockGuard lock;
+    if (!Sound->Playing || !AlreadyPlaying(Sound))
+    {
+        Stop(Sound);
+        return;
+    }
+    if (!Sound->Stopping)
+    {
+        Sound->FadeLeft = FADE_SAMPLES;
+        Sound->Stopping = true;
+    }
 }
 
 int16_t CheckTopBottomedOut(int32_t Sample)
@@ -1045,9 +1092,19 @@ uint32_t XT_I2S_Class::MixSamples()
             // Uebersteuerung faengt jetzt der Begrenzer unten sauber ab.
             {
                 int32_t vol = (PlayItem->Volume < 0) ? 100 : PlayItem->Volume; // < 0 = unveraendert (wie SetVolume)
-                int32_t vol2 = vol * vol;
-                LeftMix  += (int32_t)(((int64_t)LeftSample  * vol2) / 10000);
-                RightMix += (int32_t)(((int64_t)RightSample * vol2) / 10000);
+                int64_t vol2 = vol * vol;
+                int64_t div = 10000;
+                if (PlayItem->Stopping) // v0.23: Ausblenden (linear auf 0)
+                {
+                    vol2 *= PlayItem->FadeLeft;
+                    div *= FADE_SAMPLES;
+                    if (PlayItem->FadeLeft > 0)
+                        PlayItem->FadeLeft--;
+                    if (PlayItem->FadeLeft == 0)
+                        PlayItem->Playing = false;
+                }
+                LeftMix  += (int32_t)(((int64_t)LeftSample  * vol2) / div);
+                RightMix += (int32_t)(((int64_t)RightSample * vol2) / div);
             }
 						activeSources++;
         }
@@ -1055,7 +1112,13 @@ uint32_t XT_I2S_Class::MixSamples()
         NextPlayItem = PlayItem->NextItem;
         if (PlayItem->Playing == false)
         {
-            if (PlayItem->RepeatForever)
+            if (PlayItem->Stopping) // v0.23: Ausblenden fertig -> entfernen, keine Wiederholung
+            {
+                RemoveFromPlayList(PlayItem);
+                PlayItem->Stopping = false;
+                PlayItem->FadeLeft = 0;
+            }
+            else if (PlayItem->RepeatForever)
             {
                 PlayItem->Init();
                 PlayItem->Playing = true;

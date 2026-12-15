@@ -89,7 +89,7 @@
 #include "mem_info.h"
 #include "sound_map.h"
 
-uint16_t Version = 22; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
+uint16_t Version = 23; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
 char versionString[6];
 // Port C (GPS) kann beim Mini nicht mit Port A kollidieren (CRSF-only). Die
 // Variable bleibt, weil die Weboberflaeche sie im Debug-JSON meldet.
@@ -1023,7 +1023,7 @@ void loop() {
     switch(engine_State){
         case OFF:    if(Sound_play[0]){Sound_start.Volume=config.Volumen_Sound[0];I2SAudio.Play(&Sound_start);engine_State=STARTING;} break;
         case STARTING: if(!Sound_start.Playing){throttle=0;last_throttle=0;Sound_loop.RepeatForever=true;Sound_loop.Volume=config.Volumen_Sound[0];I2SAudio.Play(&Sound_loop);engine_State=RUNNING;} break;
-        case RUNNING:  Sound_loop.Volume=config.Volumen_Sound[0]; if(!Sound_play[0]){throttle=0;if(last_throttle==0){Sound_loop.RepeatForever=false;I2SAudio.Stop(&Sound_loop);engine_State=STOPPING;}} break;
+        case RUNNING:  Sound_loop.Volume=config.Volumen_Sound[0]; if(!Sound_play[0]){throttle=0;if(last_throttle==0){Sound_loop.RepeatForever=false;I2SAudio.StopFade(&Sound_loop);engine_State=STOPPING;}} break;
         case STOPPING: if(!Sound_loop.Playing){Sound_shut.Volume=config.Volumen_Sound[0];I2SAudio.Play(&Sound_shut);engine_State=OFF;} break;
     }
     throttle=ramp_throttle(throttle);
@@ -1042,7 +1042,7 @@ void handleSound(uint8_t idx, XT_Wav_Class* snd) {
         // Lautstaerke auch waehrend des Nachspielens aktualisieren (z.B.
         // Web-Testbutton, der Sound_on_web sofort wieder zuruecksetzt).
         if(Sound_play[idx]) snd->Volume=config.Volumen_Sound[idx];
-        if(config.Mode_Sound[idx]==2&&Sound_play[idx])I2SAudio.Stop(snd);
+        if(config.Mode_Sound[idx]==2&&Sound_play[idx])I2SAudio.StopFade(snd); // v0.23: weich ausblenden
         // testSoundActive (Lua "Test Sound") zuruecksetzen, sobald die
         // Wiedergabe endet. Im Loop-Mode bleibt "Ein" bewusst stehen.
         if(!snd->Playing&&Sound_play[idx]){snd->UnLoadWavFile();Sound_play[idx]=false;testSoundActive[idx]=false;}
