@@ -41,24 +41,22 @@ extern bool PortC_Duplicate_boot;
 
 
 WebServer     WebServerManager::server(80);
-int           WebServerManager::Menu             = 0;
-String        WebServerManager::valueString      = "";
-unsigned long WebServerManager::lastSdActivityMs = 0;
+unsigned long WebServerManager::lastFsActivityMs = 0;
 
-// v7.16: Cooldown-Dauer nach einer SD-Schreiboperation, bevor der naechste
+// v7.16: Cooldown-Dauer nach einer Schreiboperation im Flash, bevor der naechste
 // blockierende NVS-Flash-Schreibvorgang (saveConfigForce(), siehe loop() in
 // ESP32_Sound_Mini_S3.ino) zugelassen wird. Feldbefund: ohne Stuetzkondensator am
 // Modul (Versorgung ueber lange, duenne Leitung vom Empfaenger-BEC)
-// reichte ein SD-Upload direkt gefolgt von einem sofortigen Config-Save aus,
+// reichte ein Upload direkt gefolgt von einem sofortigen Config-Save aus,
 // um einen Brownout-Reset-Loop auszuloesen; ein paar Sekunden Abstand (in
 // der Praxis durch Umschalten zwischen Sound-Slots erzeugt) behoben es
 // zuverlaessig. 3000ms bildet das nach.
-static constexpr unsigned long SD_SAVE_COOLDOWN_MS = 3000;
+static constexpr unsigned long FS_SAVE_COOLDOWN_MS = 3000;
 
-void WebServerManager::markSdActivity() { lastSdActivityMs = millis(); }
+void WebServerManager::markFsActivity() { lastFsActivityMs = millis(); }
 
-bool WebServerManager::sdActivityCooldownActive() {
-  return lastSdActivityMs != 0 && (millis() - lastSdActivityMs) < SD_SAVE_COOLDOWN_MS;
+bool WebServerManager::fsActivityCooldownActive() {
+  return lastFsActivityMs != 0 && (millis() - lastFsActivityMs) < FS_SAVE_COOLDOWN_MS;
 }
 
 extern bool          Sound_on_web[RCSOUND_NUM_SLOTS];
@@ -81,20 +79,6 @@ static char storedApSsid[32]     = "";
 static char storedApPassword[64] = "";
 static bool apActive             = false;
 
-// URL-Dekodierung
-String WebServerManager::urlDecode(const String& s) {
-  String result = "";
-  result.reserve(s.length());
-  for (int i = 0; i < (int)s.length(); i++) {
-    if (s[i] == '+') { result += ' '; }
-    else if (s[i] == '%' && i+2 < (int)s.length()) {
-      char hex[3] = { s[i+1], s[i+2], 0 };
-      result += (char)strtol(hex, nullptr, 16);
-      i += 2;
-    } else { result += s[i]; }
-  }
-  return result;
-}
 
 // ── Routen registrieren - IMMER aus setup() aufgerufen, unabhaengig vom ──
 // WifiPin-Zustand: das eigentliche Ein-/Ausschalten von AP-Funk und
@@ -380,10 +364,10 @@ void WebServerManager::handleApiConfigPost() {
   // v7.16: nur noch markDirty() statt eines sofortigen, blockierenden
   // saveConfigForce() hier im HTTP-Handler - der eigentliche NVS-Schreib-
   // vorgang passiert jetzt ausschliesslich ueber die debounced Pruefung in
-  // loop() (ESP32_Sound_Mini_S3.ino), die zusaetzlich einen SD-Aktivitaets-
-  // Cooldown beachtet (siehe sdActivityCooldownActive()). Aendert nichts an
+  // loop() (ESP32_Sound_Mini_S3.ino), die zusaetzlich einen Schreib-
+  // Cooldown beachtet (siehe fsActivityCooldownActive()). Aendert nichts an
   // der Persistenz (spaetestens ~500ms-3.5s spaeter gespeichert), reduziert
-  // aber das Risiko eines Brownouts, wenn kurz zuvor auf die SD-Karte
+  // aber das Risiko eines Brownouts, wenn kurz zuvor in den Flash
   // geschrieben wurde.
   if (changed) { markDirty(); }
   sendOk(server);
@@ -506,7 +490,7 @@ static bool isValidSoundUploadName(const String& name) {
 }
 
 // ── v7.11: Datei-Deskriptoren waehrend Upload/Loeschen voruebergehend freigeben
-// Der ESP32 erlaubt nur max_files gleichzeitig offene Dateien auf der SD-Karte
+// Der ESP32 erlaubt nur max_files gleichzeitig offene Dateien im Dateisystem
 // (vfs_fat, Standardwert 5 - siehe SDCardInit() im .ino, wo ausfuehrlich steht,
 // warum dieser Wert NICHT erhoeht werden darf: max_files=15 hat in v7.07..v7.10
 // reproduzierbar den WLAN-Start zerstoert).
@@ -581,7 +565,7 @@ static void restoreSoundHandles(uint32_t mask) {
 //   - Karte voll          -> frei(Bytes) sehr klein bzw. < Dateigroesse
 //   - Deskriptor-Engpass  -> motor=<Maske> zeigt, wieviele Handles frei waren
 //   - Speicher/sonstiges  -> heap
-static void logSdUploadFail(const char* name, const char* err,
+static void logUploadFail(const char* name, const char* err,
                             uint32_t motorMask, uint32_t bytesSoFar) {
   uint64_t total = 0, used = 0;
   // Liefert 0, wenn der Sound-Speicher nicht verfuegbar ist - auch das ist
@@ -635,22 +619,22 @@ static bool uploadCheckAndOpen(const String& name, uint32_t total) {
     // anzuhaengen. Haeufigste Ursache auf SD: FAT-Attribut
     // "schreibgeschuetzt" (Abhilfe am PC: attrib -r X:\*.wav).
     uploadFailed = true; uploadErrCode = "sd_locked";
-    logSdUploadFail(name.c_str(), "sd_locked (Datei schreibgeschuetzt?)", uploadMotorMask, 0);
+    logUploadFail(name.c_str(), "sd_locked (Datei schreibgeschuetzt?)", uploadMotorMask, 0);
     return false;
   }
   uploadTargetOpen = true;
   uploadFile = soundFS().open("/" + name, FILE_WRITE);
   if (!uploadFile) {
     uploadFailed = true; uploadErrCode = "sd_write";
-    logSdUploadFail(name.c_str(), "sd_write (open fehlgeschlagen)", uploadMotorMask, 0);
+    logUploadFail(name.c_str(), "sd_write (open fehlgeschlagen)", uploadMotorMask, 0);
     return false;
   }
-  Serial.printf("[SD-Upload] Start: /%s\n", name.c_str());
+  Serial.printf("[Upload] Start: /%s\n", name.c_str());
   size_t w = uploadFile.write(uploadHdr, uploadHdrLen);
   uploadBytes += w;
   if (w != uploadHdrLen) {
     uploadFailed = true; uploadErrCode = "sd_write";
-    logSdUploadFail(name.c_str(), "sd_write (Teilschreibvorgang)", uploadMotorMask, uploadBytes);
+    logUploadFail(name.c_str(), "sd_write (Teilschreibvorgang)", uploadMotorMask, uploadBytes);
     return false;
   }
   return true;
@@ -659,7 +643,7 @@ static bool uploadCheckAndOpen(const String& name, uint32_t total) {
 // Eigentlicher Upload-Callback: wird vom ESP32-WebServer fuer JEDES Haeppchen
 // der multipart/form-data-Uebertragung erneut aufgerufen (upload.status
 // durchlaeuft START -> mehrfach WRITE -> END, oder ABORTED bei Abbruch). Die
-// Datei wird dabei haeppchenweise direkt auf die SD-Karte geschrieben, NIE
+// Datei wird dabei haeppchenweise direkt in den Flash geschrieben, NIE
 // komplett im RAM gepuffert (WAV-Dateien koennen mehrere hundert KB gross
 // sein - das wuerde den ~300 KB Heap des ESP32 sonst leicht sprengen).
 // Der SD-Mutex wird schon bei START genommen und erst bei END/ABORTED wieder
@@ -710,7 +694,7 @@ void WebServerManager::handleApiSoundUploadData() {
 
     if (!sdMutexTake(3000)) {
       uploadFailed = true; uploadErrCode = "sd_busy";
-      logSdUploadFail(name.c_str(), "sd_busy", motorMask, 0);
+      logUploadFail(name.c_str(), "sd_busy", motorMask, 0);
       soundMapReloadUsers(name.c_str()); // vorherigen Zustand wiederherstellen
       restoreSoundHandles(motorMask);
       return;
@@ -739,9 +723,9 @@ void WebServerManager::handleApiSoundUploadData() {
     size_t written = uploadFile.write(buf, n);
     uploadBytes += written;
     if (written != n) {
-      uploadFailed = true; uploadErrCode = "sd_write"; // z.B. SD-Karte voll
+      uploadFailed = true; uploadErrCode = "sd_write"; // z.B. Flash voll (Code-Name wie bei den SD-Modulen)
       // Teilschreibvorgang - typischstes Zeichen fuer eine volle Karte.
-      logSdUploadFail(server.arg("name").c_str(), "sd_write (Teilschreibvorgang)",
+      logUploadFail(server.arg("name").c_str(), "sd_write (Teilschreibvorgang)",
                       uploadMotorMask, uploadBytes);
     }
 
@@ -757,7 +741,7 @@ void WebServerManager::handleApiSoundUploadData() {
       String name = server.arg("name");
       if (isValidSoundUploadName(name)) soundFS().remove("/" + name);
     } else if (!uploadFailed) {
-      Serial.printf("[SD-Upload] Fertig: %u Bytes\n", (unsigned)uploadBytes);
+      Serial.printf("[Upload] Fertig: %u Bytes\n", (unsigned)uploadBytes);
     }
     uint32_t      motorMask = uploadMotorMask;
     uploadMotorMask   = 0;
@@ -780,10 +764,10 @@ void WebServerManager::handleApiSoundUploadData() {
     // v7.11: die fuer den Upload freigegebenen Motor-Handles wieder oeffnen.
     restoreSoundHandles(motorMask);
     // v7.16: Cooldown fuer den naechsten Config-Save starten (siehe
-    // markSdActivity()/SD_SAVE_COOLDOWN_MS oben) - unabhaengig davon, ob der
+    // markFsActivity()/FS_SAVE_COOLDOWN_MS oben) - unabhaengig davon, ob der
     // Upload erfolgreich war oder abgebrochen wurde, es wurde in jedem Fall
-    // gerade auf die SD-Karte geschrieben.
-    markSdActivity();
+    // gerade in den Flash geschrieben.
+    markFsActivity();
   }
 }
 
@@ -866,7 +850,7 @@ void WebServerManager::handleApiSoundMap() {
 }
 
 // ── POST /api/sounddelete?name=... ───────────────────────────────────────
-// Loescht gezielt eine einzelne Sound-Datei von der SD-Karte (Teil der
+// Loescht gezielt eine einzelne Sound-Datei aus dem Flash (Teil der
 // Datei-Verwaltung im Webinterface) - dieselbe Namenspruefung wie beim
 // Upload (isValidSoundUploadName()), kein beliebiges Loeschen moeglich. Ein
 // geloeschter Sound spielt beim naechsten Aufruf einfach nichts mehr ab
@@ -927,9 +911,9 @@ void WebServerManager::handleApiSoundDelete() {
   if (ok) soundMapClearUsers(name.c_str());
   else    soundMapReloadUsers(name.c_str());
   restoreSoundHandles(motorMask);
-  // v7.16: siehe Kommentar bei markSdActivity() - gilt fuer Loeschen genauso
+  // v7.16: siehe Kommentar bei markFsActivity() - gilt fuer Loeschen genauso
   // wie fuer Upload.
-  markSdActivity();
+  markFsActivity();
 
   if (ok) {
     sendJson(server, "{\"ok\":true,\"file\":\"" + name + "\",\"existed\":" + String(existed ? "true" : "false") + "}");
@@ -1158,78 +1142,18 @@ void WebServerManager::handleApiSound() {
 }
 
 // ── Haupt-Request-Handler ────────────────────────────────────────────────
-// Alle GET-Requests landen hier (onNotFound + on("/"))
+// Liefert die Seite (onNotFound + on("/")). Die alte Bedienung per
+// GET-Parameter (/next, /back, /Sound/on, ?menu=, ?VolumenSound=, ?WiFi_SSID=
+// usw.) aus der Original-Webseite ist entfernt; die heutige Seite arbeitet
+// nur ueber /api/*.
 void WebServerManager::handleRequest() {
   const String uri = server.uri();
-
-  // ── Navigation ────────────────────────────────────────────────────────
-  if (uri == "/next" || server.hasArg("next"))      { Menu++; }
-  if (uri == "/back" || server.hasArg("back"))      { Menu--; }
-  if (server.hasArg("menu"))  { Menu = server.arg("menu").toInt(); }
-  // Menu kommt roh aus ?menu=... - safeMenu begrenzt ihn auf einen gueltigen
-  // Index in Sound_on_web[] (Groesse RCSOUND_NUM_SLOTS), BEVOR er hier
-  // benutzt wird, damit ein beliebiger Client-Wert nicht ausserhalb des
-  // Arrays schreiben kann.
-  uint8_t safeMenu = (uint8_t)constrain(Menu, 0, RCSOUND_NUM_SLOTS - 1);
-  if (uri == "/Sound/on")  { Sound_on_web[safeMenu] = true; }
-  // v7.16: kein sofortiges saveConfigForce() mehr hier (siehe Kommentar bei
-  // handleApiConfigPost()) - nur noch markDirty(), der eigentliche Schreib-
-  // vorgang laeuft ueber die debounced+cooldown-geschuetzte Pruefung in
-  // loop().
-  if (uri == "/save")      { markDirty(); }
-
-  // safeMenu ist bereits oben bei "/Sound/on" berechnet (siehe dort) und
-  // wird fuer die Array-Zugriffe unten (Volumen_Sound[safeMenu] etc.)
-  // verwendet - NICHT das unbegrenzte Menu selbst, das ausserhalb der
-  // Arrays liegen koennte (Speicherkorruption bei z.B. "?menu=99&...").
-
-  // ── Numerische Parameter (alle via /?KEY=VAL& ) ───────────────────────
-  // Dieselben Grenzen wie in handleApiSound()/handleApiConfigPost() - anders
-  // als die moderne /api/*-Route liefen diese Legacy-Parameter sonst
-  // ungeprueft per toInt() (ungueltige Quellen oder negative Lautstaerken
-  // waeren moeglich).
-  // WebServer.h: server.arg("KEY") liefert den Wert, server.hasArg() prüft Existenz
-  if (server.hasArg("VolumenSound"))         { config.Volumen_Sound[safeMenu]      = constrain(server.arg("VolumenSound").toInt(),0,200);      markDirty(); }
-  if (server.hasArg("Drehzahlmin"))          { config.Min_Speed_Sound_0            = constrain(server.arg("Drehzahlmin").toInt(),0,200);       markDirty(); }
-  if (server.hasArg("Drehzahlmax"))          { config.Max_Speed_Sound_0            = constrain(server.arg("Drehzahlmax").toInt(),100,600);     markDirty(); }
-  if (server.hasArg("shutdowndelay"))        { config.shutdowndelay                = constrain(server.arg("shutdowndelay").toInt(),0,60);      markDirty(); }
-  if (server.hasArg("MotorMODE"))            { config.throttle_mode                = constrain(server.arg("MotorMODE").toInt(),0,1);           markDirty(); }
-  if (server.hasArg("MotorOnToggle"))        { config.engine_on_toggle             = constrain(server.arg("MotorOnToggle").toInt(),0,1);       markDirty(); }
-  if (server.hasArg("SoundON"))              { config.Source_Start_Sound[safeMenu] = server.arg("SoundON").toInt();                            markDirty(); }
-  if (server.hasArg("SoundSPEED"))           { config.Source_Speed_Sound_0         = server.arg("SoundSPEED").toInt();                         markDirty(); }
-  if (server.hasArg("MODULADRESSE"))         { config.modul_adress                 = constrain(server.arg("MODULADRESSE").toInt(),0,20);       markDirty(); }
-  if (server.hasArg("SportPollID0"))         { config.sport_poll_id[0]             = (uint8_t)strtol(server.arg("SportPollID0").c_str(), nullptr, 16); markDirty(); }
-  if (server.hasArg("SportPollID1"))         { config.sport_poll_id[1]             = (uint8_t)strtol(server.arg("SportPollID1").c_str(), nullptr, 16); markDirty(); }
-  if (server.hasArg("SoundMODE"))            { config.Mode_Sound[safeMenu]         = constrain(server.arg("SoundMODE").toInt(),0,2);           markDirty(); }
-  if (server.hasArg("ThrottleRamp"))         { config.throttle_ramp                = constrain(server.arg("ThrottleRamp").toInt(),0,50);       markDirty(); }
-  if (server.hasArg("ThrottleDeadBand"))     { config.throttle_dead_band           = constrain(server.arg("ThrottleDeadBand").toInt(),0,50);   markDirty(); }
-
-  // ── String-Parameter (URL-dekodiert) ─────────────────────────────────
-  if (server.hasArg("WiFi_SSID")) {
-    valueString = urlDecode(server.arg("WiFi_SSID"));
-    strncpy(config.WiFi_SSID, valueString.c_str(), sizeof(config.WiFi_SSID)-1);
-    config.WiFi_SSID[sizeof(config.WiFi_SSID)-1] = '\0'; markDirty();
-  }
-  if (server.hasArg("WiFi_Password")) {
-    valueString = urlDecode(server.arg("WiFi_Password"));
-    strncpy(config.WiFi_Password, valueString.c_str(), sizeof(config.WiFi_Password)-1);
-    config.WiFi_Password[sizeof(config.WiFi_Password)-1] = '\0'; markDirty();
-  }
-  if (server.hasArg("WiFi_IP")) {
-    valueString = urlDecode(server.arg("WiFi_IP"));
-    strncpy(config.WiFi_IP, valueString.c_str(), sizeof(config.WiFi_IP)-1);
-    config.WiFi_IP[sizeof(config.WiFi_IP)-1] = '\0'; markDirty();
-  }
-  if (server.hasArg("Device_Name")) {
-    valueString = urlDecode(server.arg("Device_Name"));
-    strncpy(config.Device_Name, valueString.c_str(), sizeof(config.Device_Name)-1);
-    config.Device_Name[sizeof(config.Device_Name)-1] = '\0'; markDirty();
-  }
-
-  Menu = constrain(Menu, 0, 12);
+  // "/save": Seite meldet "jetzt speichern" - nur markDirty(), der eigentliche
+  // Schreibvorgang laeuft debounced in loop().
+  if (uri == "/save") { markDirty(); sendOk(server); return; }
 
   // HTML direkt aus Flash senden – 0 Bytes RAM, sofortiger TTFB
-  server.sendHeader("Content-Encoding", "gzip");   // v0.21
+  server.sendHeader("Content-Encoding", "gzip");
   server.send_P(200, "text/html", (const char*)RCSOUND_HTML_GZ, RCSOUND_HTML_GZ_LEN);
 }
 

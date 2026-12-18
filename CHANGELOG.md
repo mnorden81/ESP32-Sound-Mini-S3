@@ -2,6 +2,12 @@
 
 Die Version wird bei jeder Änderung erhöht, weil sie als CRSF „Parameter Version Number“ an den Sender geht. Ab v0.09 gilt jede Version für S3 und C3. Neueste Version oben.
 
+## v0.25
+- **Alte Bedienung per Adresszeile entfernt.** Die Firmware nahm noch Befehle der früheren Original-Webseite an (`/next`, `/back`, `/Sound/on`, `?menu=`, `?VolumenSound=`, `?SoundON=`, `?WiFi_SSID=` usw.). Die heutige Weboberfläche benutzt keinen davon, sie arbeitet nur über `/api/*`. Über `?SoundON=`/`?SoundSPEED=` ließen sich außerdem ungeprüfte Quellwerte setzen. `/save` bleibt und antwortet jetzt mit `{"ok":true}` statt mit der ganzen Seite.
+- Interne Namen ohne „SD“ (das Mini hat keine SD-Karte): `markFsActivity()`, `FS_SAVE_COOLDOWN_MS`, Log `[Upload]`. Unbenutzte Konstante `EIN_SEL_MAX` entfernt.
+- Weboberfläche: OTA-Hinweis nennt die Arduino-IDE statt PlatformIO, S.Port-Diagnose verweist auf den Reiter LiPo statt auf „Seite 12“.
+- Funktion, API und Lua-Menü sonst unverändert. Gilt für S3 und C3. Noch nicht auf Hardware getestet.
+
 ## v0.24
 - **Soundausgabe auf den neuen I2S-Treiber umgestellt** (`driver/i2s_std.h` statt `driver/i2s.h`). Espressif hat den alten Treiber mit ESP-IDF 5.0 abgekündigt und entfernt ihn in ESP-IDF 6.0 ganz, der kommende Arduino-Core 4.0 könnte die Firmware sonst nicht mehr bauen. Einstellungen unverändert: Philips-I2S, 16 Bit Stereo, 44,1 kHz, DMA 8 × 256, Stille bei Leerlauf. Nur `XT_I2S_Audio` geändert; Mischer, Ausblenden, Schleifen und SD-Nachladen sind gleich geblieben.
 - Kein MCLK-Ausgang mehr, auch nicht versehentlich auf GPIO0. MAX98357A und PCM5102A (SCK auf GND) brauchen keinen.
