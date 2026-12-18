@@ -81,7 +81,7 @@ struct PlaylistLockGuard {
 /**********************************************************************************************************************/
 /* Ringbuffer configuration                                                                                           */
 /**********************************************************************************************************************/
-// SLOT_BYTES muss Vielfaches von 4 sein. Wähle passend zur i2s_config.dma_buf_len (z.B. 256 oder 512).
+// SLOT_BYTES muss Vielfaches von 4 sein. Passend zum DMA-Puffer (dma_frame_num) waehlen.
 #define SLOT_BYTES       512
 #define SLOT_WORDS       (SLOT_BYTES / 4)
 #define RING_SLOTS       16 // erhöht auf 16 für besseren Puffer
@@ -715,36 +715,55 @@ void XT_Wav_Class::NextSample(int16_t *Left, int16_t *Right)
 /* XT_I2S_Class                                                                                                       */
 /**********************************************************************************************************************/
 
+// v0.24: Sende-Kanal des neuen I2S-Treibers (nullptr = Start fehlgeschlagen)
+static i2s_chan_handle_t s_txChan = nullptr;
+
 XT_I2S_Class::XT_I2S_Class(uint8_t LRCLKPin, uint8_t BCLKPin, uint8_t I2SOutPin, i2s_port_t PassedPortNum)
 {
-    // Set up I2S config structure
-    i2s_config.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX);
-    i2s_config.sample_rate = SAMPLES_PER_SEC;
-    i2s_config.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
-    i2s_config.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
-    i2s_config.communication_format = (i2s_comm_format_t)(I2S_COMM_FORMAT_I2S | I2S_COMM_FORMAT_I2S_MSB);
-    i2s_config.intr_alloc_flags = ESP_INTR_FLAG_LEVEL1;
-    i2s_config.dma_buf_count = 8;
-    i2s_config.dma_buf_len = 256;
-    i2s_config.use_apll = 0;
-    i2s_config.tx_desc_auto_clear = true;
-    i2s_config.fixed_mclk = -1;
-
-    // Set up I2S pin config structure
-    pin_config.bck_io_num = BCLKPin;
-    pin_config.ws_io_num = LRCLKPin;
-    pin_config.data_out_num = I2SOutPin;
-    pin_config.data_in_num = I2S_PIN_NO_CHANGE;
-    // Mini: kein MCLK-Ausgang. pin_config liegt in einem globalen Objekt und
-    // ist daher mit 0 vorbelegt - mck_io_num = 0 wuerde den Master-Takt auf
-    // GPIO0 legen (beim ESP32-S3 Strapping-Pin/BOOT-Taster). Der MAX98357A
-    // braucht keinen MCLK.
-    pin_config.mck_io_num = I2S_PIN_NO_CHANGE;
-
+    // v0.24: neuer I2S-Treiber (driver/i2s_std.h) statt des alten driver/i2s.h.
+    // ESP-IDF 6.0 entfernt den alten Treiber ganz. Auf dem klassischen ESP32
+    // brachte er ausserdem den alten ADC-Treiber mit (Konflikt mit analogRead,
+    // Bootschleife der Sound-Basis v7.32-v7.34). Einstellungen wie vorher:
+    // Master, nur Senden, Philips-I2S, 16 Bit Stereo, SAMPLES_PER_SEC,
+    // DMA 8 x 256 Frames, Stille wenn nichts nachkommt (auto_clear).
+    // Kein MCLK-Ausgang (I2S_GPIO_UNUSED): MAX98357A und PCM5102A (SCK auf
+    // GND) brauchen keinen, GPIO0 bleibt frei (Strapping-Pin/BOOT-Taste).
     PortNum = PassedPortNum;
+    PinBclk = BCLKPin;
+    PinWs = LRCLKPin;
+    PinDout = I2SOutPin;
 
-    i2s_driver_install(I2S_NUM_0, &i2s_config, 0, NULL);
-    i2s_set_pin(PortNum, &pin_config);
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(PortNum, I2S_ROLE_MASTER);
+    chan_cfg.dma_desc_num = 8;
+    chan_cfg.dma_frame_num = 256;
+    chan_cfg.auto_clear = true;
+    i2s_std_config_t std_cfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(SAMPLES_PER_SEC),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .mclk = I2S_GPIO_UNUSED,
+            .bclk = (gpio_num_t)BCLKPin,
+            .ws = (gpio_num_t)LRCLKPin,
+            .dout = (gpio_num_t)I2SOutPin,
+            .din = I2S_GPIO_UNUSED,
+            .invert_flags = {
+                .mclk_inv = false,
+                .bclk_inv = false,
+                .ws_inv = false,
+            },
+        },
+    };
+#if SOC_I2S_HW_VERSION_2
+    std_cfg.slot_cfg.left_align = false; // wie der alte Treiber (bei 16 Bit ohne Wirkung)
+#endif
+    if (i2s_new_channel(&chan_cfg, &s_txChan, NULL) == ESP_OK)
+    {
+        if (i2s_channel_init_std_mode(s_txChan, &std_cfg) != ESP_OK || i2s_channel_enable(s_txChan) != ESP_OK)
+        {
+            i2s_del_channel(s_txChan);
+            s_txChan = nullptr;
+        }
+    }
 
     // init ringbuffer synchronization primitives and start consumer task
 		taskENTER_CRITICAL(&s_ringInitMux);
@@ -795,7 +814,8 @@ XT_I2S_Class::XT_I2S_Class(uint8_t LRCLKPin, uint8_t BCLKPin, uint8_t I2SOutPin,
                         xSemaphoreGive(ringMutex);
 
                         // Schreib direkt aus ringBuffer[idx]
-                        esp_err_t res = i2s_write(I2S_NUM_0, (const void*)ringBuffer[idx], SLOT_BYTES, &bytesWritten, pdMS_TO_TICKS(100));
+                        bytesWritten = 0;
+                        esp_err_t res = s_txChan ? i2s_channel_write(s_txChan, (const void*)ringBuffer[idx], SLOT_BYTES, &bytesWritten, 100) : ESP_ERR_INVALID_STATE;
                         // v0.20: Schreibfehler nur einmal pro Fehlerserie melden
                         // (vorher eine Zeile je Block, Dauerlauf im Log) und
                         // danach kurz pausieren statt sofort weiterzuschreiben.
@@ -804,7 +824,7 @@ XT_I2S_Class::XT_I2S_Class(uint8_t LRCLKPin, uint8_t BCLKPin, uint8_t I2SOutPin,
                         {
                             if (s_i2sFailCount++ == 0)
                             {
-                                Serial.print("i2s_write failed or partial write, res=");
+                                Serial.print("i2s_channel_write fehlgeschlagen oder unvollstaendig, res=");
                                 Serial.print((int)res);
                                 Serial.print(" bytesWritten=");
                                 Serial.println(bytesWritten);
@@ -812,7 +832,7 @@ XT_I2S_Class::XT_I2S_Class(uint8_t LRCLKPin, uint8_t BCLKPin, uint8_t I2SOutPin,
                         }
                         else if (s_i2sFailCount != 0)
                         {
-                            Serial.print("i2s_write wieder ok nach Fehlern: ");
+                            Serial.print("i2s_channel_write wieder ok nach Fehlern: ");
                             Serial.println(s_i2sFailCount);
                             s_i2sFailCount = 0;
                         }
@@ -889,7 +909,12 @@ XT_I2S_Class::~XT_I2S_Class()
 
     s_pI2SAudioInstance = nullptr;
 
-    i2s_driver_uninstall(PortNum); // Free resources
+    if (s_txChan) // Free resources
+    {
+        i2s_channel_disable(s_txChan);
+        i2s_del_channel(s_txChan);
+        s_txChan = nullptr;
+    }
 }
 
 /**********************************************************************************************************************/
