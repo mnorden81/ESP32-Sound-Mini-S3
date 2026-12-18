@@ -8,7 +8,7 @@
 // NOTES: Wav samples can be mono or stereo and 8 or 16 bit. Maximum sample rate of 44100 samples per second. They must be
 // signed waves NOT unsigned. Check you settings on your wavs.
 
-#include "driver/i2s.h" // Library of I2S routines, comes with ESP32 standard install
+#include "driver/i2s_std.h" // neuer I2S-Treiber (seit v0.24, vorher driver/i2s.h)
 #include <FS.h> // File (LittleFS, siehe sound_store.h)
 
 #define SAMPLES_PER_SEC 44100			 // The rate at which samples are sent out. A single sample is fixed at 2 bytes stereo
@@ -275,9 +275,8 @@ public:
 class XT_I2S_Class
 {
 private:
-	i2s_config_t i2s_config;
-	i2s_pin_config_t pin_config;
 	i2s_port_t PortNum;
+	uint8_t PinBclk = 0, PinWs = 0, PinDout = 0; // v0.24: aktuelle I2S-Pins (Kanal-Handle s_txChan in XT_I2S_Audio.cpp)
 	XT_PlayListItem_Class *FirstPlayListItem = nullptr; // first play list item to play in linked list.
 	XT_PlayListItem_Class *LastPlayListItem = nullptr;	// last play list item to play in linked list.
 
