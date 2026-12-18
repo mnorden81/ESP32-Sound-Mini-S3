@@ -41,7 +41,13 @@ PST.register('mock_sound', function (variant, ctx) {
     d.crsf_diag = { raw_bytes: Math.round(t * 1450) % 1e7, valid_frames: Math.round(t * 150) % 1e6, crc_errors: 0, device_pings: 3, param_reads: 41, param_writes: 2 };
     d.wifi = { active: apActive, bus_ok: true };
     if (boot.portb === 2 || boot.portc === 2) { d.sport_active = true; d.sport.total_v = 11.82; d.sport.min_cell = 3.93; d.sport.cells = 3; d.sport.soc = 78;
-      d.sport.packs[0] = { online: true, cells: 3, total: 11.82, min: 3.93, cv: [3.95, 3.94, 3.93, 0, 0, 0] }; }
+      d.sport.packs[0] = { id: 2, online: true, cells: 3, total: 11.82, min: 3.93, cv: [3.95, 3.94, 3.93, 0, 0, 0] };
+      d.sport.packs[1] = { id: 3, online: true, cells: 3, total: 11.85, min: 3.94, cv: [3.96, 3.95, 3.94, 0, 0, 0] };
+      // v0.26: S.Port komplett (Beispiel: 2 FLVSS + GPS-Koordinator an einer Leitung)
+      d.sport.bus = { gps: { lat: 51.2277, lon: 6.7735, alt: 38, kmh: 4.2, crs: 87.5 }, sats: 9 };
+      d.sport.scan = { polls: 900, ids: [{ id: 2, poll: 'A1', age: 40, frames: 310, d: [['0300', 310, '0C4D3122']] },
+        { id: 3, poll: '22', age: 70, frames: 305, d: [['0300', 305, '0C4A3122']] },
+        { id: 4, poll: '83', age: 90, frames: 120, d: [['0800', 60, '1E9F4B40'], ['0410', 15, '0000005B']] }] }; }
     var lk = leak.status(); if (lk) d.leak = lk;   // v0.21
     if (boot.portb === 3 || boot.portc === 3) d.gps = { active: 1, speed: 12.4, sats: 9, fix: 1, baud: 9600, auto: 1, locked: 1, pinConflict: 0 };
     return d;

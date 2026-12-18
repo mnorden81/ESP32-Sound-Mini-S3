@@ -26,6 +26,7 @@
 #include "sport_lipo.h"
 #include "uart_roles.h"
 #include "CRSF_ESP32/crsf_esp32.h"
+#include "sport_decode.h"
 
 // Poll-IDs: Werkseinstellung, oder die des Projekts (sportLipoUsePollIds())
 static const uint8_t SPORT_DEFAULT_POLL_IDS[2] = {0xA1, 0x22};
@@ -71,6 +72,44 @@ static uint8_t      pollSensor   = 0;
 static unsigned long lastPollMs  = 0;
 static uint8_t      lastPollId   = 0;   // Poll-ID der zuletzt gesehenen Antwort
 
+// ── Bus-Scan (RC_Common 1.8.4, Diagnose) ──────────────────────────────
+// Jeder dritte Poll-Zeitschlitz fragt reihum eine der 28 Physical IDs ab,
+// wie ein FrSky-Empfaenger. Fuer jede ID, die antwortet, merkt sich die
+// Firmware die Data-IDs (bis SPORT_SCAN_MAX_DIDS) mit letztem Rohwert. Das
+// zeigt die Weboberflaeche (sportScanJson()). Die Telemetrie aendert sich
+// dadurch nicht: ausgewertet werden weiter nur die Zellen der zwei LiPo-IDs.
+static constexpr uint8_t SPORT_SCAN_IDS      = 28;
+static constexpr uint8_t SPORT_SCAN_MAX_DIDS = 8;
+static constexpr uint8_t SPORT_SCAN_EVERY    = 3;   // jeder 3. Poll ist ein Scan-Poll
+struct SportScanEntry {
+    uint32_t      frames;                         // gueltige Antworten dieser ID
+    unsigned long lastMs;                         // letzte gueltige Antwort (millis)
+    uint8_t       nDids;                          // Anzahl gemerkter Data-IDs
+    uint16_t      dids[SPORT_SCAN_MAX_DIDS];      // Data-IDs in Reihenfolge des Auftretens
+    uint32_t      vals[SPORT_SCAN_MAX_DIDS];      // letzter Rohwert je Data-ID
+    uint32_t      counts[SPORT_SCAN_MAX_DIDS];    // Anzahl je Data-ID
+};
+static SportScanEntry sportScan[SPORT_SCAN_IDS] = {};
+static uint8_t  sportScanNext  = 0;   // naechste zu scannende ID (Index 0..27)
+static uint8_t  sportSlot      = 0;   // Zaehler der Poll-Zeitschlitze
+static uint32_t g_sportScanPolls = 0;
+static uint8_t  sportRrNext    = 27;  // 1.9.0: zuletzt normal gepollter Index
+static unsigned long sportNow;   // gemeinsame Zeitbasis, siehe unten
+
+static void sportScanRecord(uint8_t poll, uint16_t dataId, uint32_t val) {
+    uint8_t idx = sportPollToIndex(poll);
+    if (idx >= SPORT_SCAN_IDS || sportPollFromIndex(idx) != poll) return;   // unbekanntes Byte
+    SportScanEntry& e = sportScan[idx];
+    e.frames++;
+    e.lastMs = sportNow;
+    for (uint8_t i = 0; i < e.nDids; i++) {
+        if (e.dids[i] == dataId) { e.vals[i] = val; e.counts[i]++; return; }
+    }
+    if (e.nDids < SPORT_SCAN_MAX_DIDS) {
+        e.dids[e.nDids] = dataId; e.vals[e.nDids] = val; e.counts[e.nDids] = 1; e.nDids++;
+    }
+}
+
 // ── Diagnose-Zaehler (immer aktiv) ─────────────────────────────────────
 // Learning aus ESP32-GPS-Telemetry: diese vier Zaehler grenzen "geht
 // nicht" sofort ein: 0 Rohbytes -> Verkabelung; Polls gesendet aber immer
@@ -85,7 +124,7 @@ static uint32_t g_sportNoResponseCount = 0;
 // Gemeinsame Zeitbasis: wird am Anfang von sportLipoUpdate() gesetzt und in
 // sportProcessByte() fuer lastUpdateMs genutzt. So rechnet der Timeout-Check
 // mit exakt demselben Zeitstempel -> kein vorzeichenloser Unterlauf moeglich.
-static unsigned long sportNow    = 0;
+// sportNow ist oben beim Bus-Scan definiert (Startwert 0).
 
 #if SPORT_DEBUG_PROBE
 // Globale Zähler für den Diagnose-Sweep (werden in sportProcessByte erhöht)
@@ -93,6 +132,51 @@ uint32_t g_probeResp   = 0;
 uint8_t  g_probeCells2 = 0;
 uint8_t  g_probeCells3 = 0;
 #endif
+
+// ── S.Port komplett (1.9.0): erkannte Werte ───────────────────────────
+// Je Art (sport_decode.h) letzter Rohwert + Zeitstempel. GPS-Breite und
+// -Laenge kommen beide mit Data-ID 0x0800 (Bit 31 unterscheidet).
+static constexpr unsigned long SPORT_VALUE_MAX_AGE = 3000;
+struct SportBusValue { uint32_t raw; unsigned long ms; };
+static SportBusValue sportBus[SK_COUNT] = {};
+static SportBusValue sportLat = {}, sportLon = {};
+
+static bool sportFresh(const SportBusValue& v, unsigned long now) {
+    return v.ms != 0 && (now - v.ms) <= SPORT_VALUE_MAX_AGE;
+}
+
+// 1.9.1: GPS-Sensoren (ArduPilot/PX4/iNav, auch der "GPS-Koordinator")
+// senden die Satellitenzahl als T2 (0x0410): Wert = Satelliten*10 + Fix.
+// T2 von der ID, die auch GPS sendet (ab Werk 0x83 = FrSky-GPS-ID), ist
+// deshalb die Satellitenzahl und keine Temperatur.
+static uint8_t       sportGpsPoll = 0x83;
+static SportBusValue sportSats = {};
+
+static void sportBusRecord(uint16_t dataId, uint32_t val, uint8_t poll) {
+    SportKind k = sportKind(dataId);
+    if (k == SK_NONE || k == SK_CELLS) return;
+    unsigned long t = sportNow ? sportNow : 1;   // 0 heisst "nie"
+    if (k >= SK_GPS_LATLON && k <= SK_GPS_COURSE) sportGpsPoll = poll;
+    if (k == SK_T2 && poll == sportGpsPoll) { sportSats.raw = val; sportSats.ms = t; return; }
+    if (k == SK_GPS_LATLON) {
+        SportBusValue& v = sportGpsIsLon(val) ? sportLon : sportLat;
+        v.raw = val; v.ms = t;
+    }
+    sportBus[k].raw = val;
+    sportBus[k].ms  = t;
+}
+
+// Pack-Platz fuer eine Poll-ID: 0/1 = eingestellte IDs, sonst ein freier
+// Platz ab 2 (bleibt der ID bis zum Neustart, damit die Quelle stabil ist).
+static int8_t sportPackSlot(uint8_t poll) {
+    if (poll == sportPollIds[0]) { lipoSensor[0].poll = poll; return 0; }
+    if (poll == sportPollIds[1] && sportPollIds[1] != sportPollIds[0]) { lipoSensor[1].poll = poll; return 1; }
+    for (uint8_t i = 2; i < SPORT_NUM_SENSORS; i++)
+        if (lipoSensor[i].poll == poll) return (int8_t)i;
+    for (uint8_t i = 2; i < SPORT_NUM_SENSORS; i++)
+        if (lipoSensor[i].poll == 0) { lipoSensor[i].poll = poll; return (int8_t)i; }
+    return -1;   // mehr als 6 LiPo-Sensoren: Rest ignorieren
+}
 
 // ── CRC (S.Port: Summe aller Bytes mod 256, dann 0xFF minus Ergebnis) ─
 static uint8_t sportCrc(const uint8_t* buf, uint8_t len) {
@@ -165,13 +249,20 @@ static void sportProcessByte(uint8_t b) {
 
                 // ── Data-ID (16 Bit, LE) ──────────────────────────────
                 uint16_t dataId = (uint16_t)rxBuf[0] | ((uint16_t)rxBuf[1] << 8);
-                if (dataId < SPORT_CELLS_ID || dataId > (SPORT_CELLS_ID + 0x0F)) break;
 
                 // ── Payload (32 Bit, LE) ──────────────────────────────
                 uint32_t val = (uint32_t)rxBuf[2]
                              | ((uint32_t)rxBuf[3] << 8)
                              | ((uint32_t)rxBuf[4] << 16)
                              | ((uint32_t)rxBuf[5] << 24);
+
+                // 1.8.4: jede gueltige Antwort fuer den Bus-Scan merken
+                sportScanRecord(lastPollId, dataId, val);
+                // 1.9.0: alle bekannten Werte (GPS, Vario, FAS, ...) merken
+                sportBusRecord(dataId, val, lastPollId);
+                g_sportValidFrames++;   // 1.9.2: alle gueltigen Frames, nicht nur Zellen
+
+                if (dataId < SPORT_CELLS_ID || dataId > (SPORT_CELLS_ID + 0x0F)) break;
 
                 // ── CELLS dekodieren (FrSky FLVSS / pawelsky-Format) ───
                 //   Bits  0-3  : firstCellNo (Index des ersten Zellpaars)
@@ -186,13 +277,12 @@ static void sportProcessByte(uint8_t b) {
                 // Leerantwort (cellNum==0) ignorieren – ist kein gueltiger Pack
                 if (totalCells == 0 || totalCells > SPORT_MAX_CELLS) break;
 
-                // ── Sensor anhand der Poll-ID zuordnen ────────────────
-                // A1 -> Sensor 0 (Pack 1), 22 -> Sensor 1 (Pack 2).
-                // Faellt auf pollSensor zurueck, falls ID unbekannt.
-                uint8_t sIdx = pollSensor;
-                if (lastPollId == sportPollIds[0])      sIdx = 0;
-                else if (lastPollId == sportPollIds[1]) sIdx = 1;
-                if (sIdx >= SPORT_NUM_SENSORS) sIdx = 0;
+                // ── Sensor anhand der Poll-ID zuordnen (1.9.0) ────────
+                // Eingestellte IDs -> Pack 1/2, jede weitere ID mit Zellen
+                // bekommt einen eigenen Pack (3-6) statt Pack 1/2 zu stoeren.
+                int8_t slot = sportPackSlot(lastPollId);
+                if (slot < 0) break;
+                uint8_t sIdx = (uint8_t)slot;
 
 #if SPORT_DEBUG_RAW
                 Serial.printf("[CELL] pollID=0x%02X -> Sensor%d  cells=%d firstCell=%d  vA=%.3f vB=%.3f\n",
@@ -222,7 +312,6 @@ static void sportProcessByte(uint8_t b) {
                 // der Sensor nicht faelschlich sofort offline geht.
                 s.lastUpdateMs = sportNow;
                 s.online       = true;
-                g_sportValidFrames++;
             }
             break;
 
@@ -242,6 +331,8 @@ void sportLipoInit(HardwareSerial* serial, uint8_t rxPin, uint8_t txPin, uint32_
     for (uint8_t i = 0; i < SPORT_NUM_SENSORS; i++) {
         memset(&lipoSensor[i], 0, sizeof(LipoSensorData));
     }
+    memset(sportBus, 0, sizeof(sportBus));
+    sportLat = {}; sportLon = {}; sportSats = {};
 
     rxState    = WAIT_START;
     pollSensor = 0;
@@ -316,6 +407,7 @@ void sportLipoUpdate() {
             lipoSensor[i].cellCount  = 0;
             lipoSensor[i].totalVoltage = 0.0f;
             lipoSensor[i].minCell    = 0.0f;
+            // poll bleibt: Pack behaelt Platz und Quelle
 #if SPORT_DEBUG_RAW
             Serial.printf("[S.Port] Sensor %d offline\n", i + 1);
 #endif
@@ -338,12 +430,31 @@ void sportLipoUpdate() {
     if ((now - lastPollMs) >= SPORT_POLL_MS) {
         lastPollMs = now;
 
-        // Nächsten Sensor wählen (nur aktive)
-        pollSensor = (pollSensor + 1) % activeSensors;
+        uint8_t pollByte;
+        if (++sportSlot >= SPORT_SCAN_EVERY) {
+            // 1.8.4: Scan-Poll, reihum alle 28 Physical IDs
+            sportSlot = 0;
+            pollByte = sportPollFromIndex(sportScanNext);
+            sportScanNext = (sportScanNext + 1) % SPORT_SCAN_IDS;
+            g_sportScanPolls++;
+        } else {
+            // 1.9.0: reihum jede ID, die eingestellt ist oder in den letzten
+            // 5 s geantwortet hat (wie ein FrSky-Empfaenger). So kommen
+            // weitere LiPo-Sensoren, GPS usw. am selben Bus regelmaessig dran.
+            pollByte = sportPollIds[0];
+            for (uint8_t n = 1; n <= SPORT_SCAN_IDS; n++) {
+                uint8_t idx = (uint8_t)((sportRrNext + n) % SPORT_SCAN_IDS);
+                uint8_t pb  = sportPollFromIndex(idx);
+                bool want = (pb == sportPollIds[0]) ||
+                            (activeSensors > 1 && pb == sportPollIds[1]) ||
+                            (sportScan[idx].frames && (now - sportScan[idx].lastMs) < 5000);
+                if (want) { pollByte = pb; sportRrNext = idx; break; }
+            }
+        }
 
         // 0x7E + Physical-ID senden → Sensor antwortet mit DATA_FRAME
         sportSerialPtr->write(SPORT_START_BYTE);
-        sportSerialPtr->write(sportPollIds[pollSensor]);
+        sportSerialPtr->write(pollByte);
         g_sportPollsSent++;
 
         // State-Machine für die erwartete Antwort vorbereiten
@@ -430,5 +541,146 @@ uint32_t sportGetValidFrames()     { return g_sportValidFrames; }
 uint32_t sportGetCrcErrors()       { return g_sportCrcErrors; }
 uint32_t sportGetNoResponseCount() { return g_sportNoResponseCount; }
 uint8_t  sportGetLastPollId()      { return lastPollId; }
+
+// 1.8.4: Bus-Scan als JSON-Liste fuer die Weboberflaeche. Nur IDs, die
+// schon einmal geantwortet haben. Je ID: Physical ID (1..28), Poll-Byte,
+// Alter der letzten Antwort in ms, Anzahl Antworten und die Data-IDs mit
+// Anzahl und letztem Rohwert (hex).
+String sportScanJson() {
+    String j = "{\"polls\":" + String(g_sportScanPolls) + ",\"ids\":[";
+    bool first = true;
+    unsigned long now = millis();
+    for (uint8_t i = 0; i < SPORT_SCAN_IDS; i++) {
+        const SportScanEntry& e = sportScan[i];
+        if (!e.frames) continue;
+        char b[24];
+        if (!first) j += ",";
+        first = false;
+        snprintf(b, sizeof(b), "%02X", sportPollFromIndex(i));
+        j += "{\"id\":" + String(i + 1) + ",\"poll\":\"" + b + "\",\"age\":" + String(now - e.lastMs) +
+             ",\"frames\":" + String(e.frames) + ",\"d\":[";
+        for (uint8_t k = 0; k < e.nDids; k++) {
+            if (k) j += ",";
+            snprintf(b, sizeof(b), "[\"%04X\",%lu,\"%08lX\"]", e.dids[k],
+                     (unsigned long)e.counts[k], (unsigned long)e.vals[k]);
+            j += b;
+        }
+        j += "]}";
+    }
+    j += "]}";
+    return j;
+}
+
+// ── S.Port komplett (1.9.0): Telemetrie und Web ───────────────────────
+uint8_t sportPackPoll(uint8_t i) {
+    if (i < 2) return sportPollIds[i];
+    return i < SPORT_NUM_SENSORS ? lipoSensor[i].poll : 0;
+}
+
+bool sportGpsFresh() {
+    if (!sportSerialPtr) return false;
+    unsigned long now = millis();
+    return sportFresh(sportLat, now) && sportFresh(sportLon, now);
+}
+
+// Ein Eintrag je Telemetrie-Frame. 0..5 = Packs, danach die uebrigen.
+enum : uint8_t { ST_GPS = SPORT_NUM_SENSORS, ST_BARO, ST_BATT, ST_RPM, ST_TEMP, ST_AIR, ST_COUNT };
+
+static bool sportSendItem(CRSF& crsf, uint8_t item, unsigned long now) {
+    if (item < SPORT_NUM_SENSORS) {
+        if (!lipoSensor[item].online) return false;
+        sportSendCellsTelemetry(crsf, item);
+        return true;
+    }
+    switch (item) {
+        case ST_GPS: {
+            if (!sportGpsFresh()) return false;
+            int32_t alt = sportFresh(sportBus[SK_GPS_ALT], now) ? sportCmToM(sportBus[SK_GPS_ALT].raw) : 0;
+            uint16_t spd = sportFresh(sportBus[SK_GPS_SPEED], now) ? sportKnotsMilliToKmh10(sportBus[SK_GPS_SPEED].raw) : 0;
+            uint16_t crs = sportFresh(sportBus[SK_GPS_COURSE], now) ? sportCourse(sportBus[SK_GPS_COURSE].raw) : 0;
+            // Satelliten aus T2 des GPS-Sensors (Wert/10), sonst 0
+            uint8_t sats = sportFresh(sportSats, now) ? (uint8_t)((sportSats.raw / 10) > 99 ? 99 : sportSats.raw / 10) : 0;
+            crsf.send_tele_GPS(sportGpsDegE7(sportLat.raw), sportGpsDegE7(sportLon.raw), spd, crs, (uint16_t)alt, sats);
+            return true;
+        }
+        case ST_BARO: {
+            bool a = sportFresh(sportBus[SK_ALT], now), v = sportFresh(sportBus[SK_VSPEED], now);
+            if (!a && !v) return false;
+            crsf.send_tele_Baro_Altitude(a ? sportCmToDm(sportBus[SK_ALT].raw) : 0,
+                                         v ? (int16_t)(int32_t)sportBus[SK_VSPEED].raw : 0);
+            return true;
+        }
+        case ST_BATT: {
+            bool u = sportFresh(sportBus[SK_VFAS], now), c = sportFresh(sportBus[SK_CURR], now);
+            if (!u && !c) return false;
+            uint8_t fuel = 0;
+            if (sportFresh(sportBus[SK_FUEL], now)) fuel = sportBus[SK_FUEL].raw > 100 ? 100 : (uint8_t)sportBus[SK_FUEL].raw;
+            crsf.send_tele_Battery_Sensor(u ? sportCentiToDeci(sportBus[SK_VFAS].raw) : 0,
+                                          c ? (uint16_t)sportBus[SK_CURR].raw : 0, 0, fuel);
+            return true;
+        }
+        case ST_RPM:
+            if (!sportFresh(sportBus[SK_RPM], now)) return false;
+            crsf.send_tele_RPM(0, {(int32_t)sportBus[SK_RPM].raw});
+            return true;
+        case ST_TEMP: {
+            bool t1 = sportFresh(sportBus[SK_T1], now), t2 = sportFresh(sportBus[SK_T2], now);
+            if (!t1 && !t2) return false;
+            int32_t a = t1 ? (int32_t)sportBus[SK_T1].raw * 10 : 0;
+            int32_t b = t2 ? (int32_t)sportBus[SK_T2].raw * 10 : 0;
+            if (t2) crsf.send_tele_Temp(SPORT_TEMP_SOURCE, {a, b});
+            else    crsf.send_tele_Temp(SPORT_TEMP_SOURCE, {a});
+            return true;
+        }
+        case ST_AIR:
+            if (!sportFresh(sportBus[SK_AIRSPEED], now)) return false;
+            crsf.send_tele_Airspeed(sportKnots10ToKmh10(sportBus[SK_AIRSPEED].raw));
+            return true;
+    }
+    return false;
+}
+
+void sportSendBusTelemetry(CRSF& crsf) {
+    if (!sportSerialPtr) return;
+    static uint8_t next = 0;
+    unsigned long now = millis();
+    uint8_t sent = 0;
+    for (uint8_t n = 0; n < ST_COUNT && sent < 2; n++) {
+        uint8_t item = next;
+        next = (uint8_t)((next + 1) % ST_COUNT);
+        if (sportSendItem(crsf, item, now)) sent++;
+    }
+}
+
+String sportBusJson() {
+    unsigned long now = millis();
+    String j = "{";
+    bool first = true;
+    auto add = [&](const char* k, const String& v) {
+        if (!first) j += ",";
+        first = false;
+        j += "\""; j += k; j += "\":"; j += v;
+    };
+    if (sportGpsFresh()) {
+        String g = "{\"lat\":" + String(sportGpsDegE7(sportLat.raw) / 1e7, 6) +
+                   ",\"lon\":" + String(sportGpsDegE7(sportLon.raw) / 1e7, 6);
+        if (sportFresh(sportBus[SK_GPS_ALT], now))    g += ",\"alt\":" + String(sportCmToM(sportBus[SK_GPS_ALT].raw));
+        if (sportFresh(sportBus[SK_GPS_SPEED], now))  g += ",\"kmh\":" + String(sportKnotsMilliToKmh10(sportBus[SK_GPS_SPEED].raw) / 10.0f, 1);
+        if (sportFresh(sportBus[SK_GPS_COURSE], now)) g += ",\"crs\":" + String(sportCourse(sportBus[SK_GPS_COURSE].raw) / 100.0f, 1);
+        add("gps", g + "}");
+    }
+    if (sportFresh(sportSats, now)) add("sats", String(sportSats.raw / 10));
+    if (sportFresh(sportBus[SK_ALT], now))      add("alt", String((int32_t)sportBus[SK_ALT].raw / 100.0f, 2));
+    if (sportFresh(sportBus[SK_VSPEED], now))   add("vs", String((int32_t)sportBus[SK_VSPEED].raw / 100.0f, 2));
+    if (sportFresh(sportBus[SK_VFAS], now))     add("vfas", String(sportBus[SK_VFAS].raw / 100.0f, 2));
+    if (sportFresh(sportBus[SK_CURR], now))     add("curr", String(sportBus[SK_CURR].raw / 10.0f, 1));
+    if (sportFresh(sportBus[SK_FUEL], now))     add("fuel", String(sportBus[SK_FUEL].raw));
+    if (sportFresh(sportBus[SK_RPM], now))      add("rpm", String(sportBus[SK_RPM].raw));
+    if (sportFresh(sportBus[SK_T1], now))       add("t1", String((int32_t)sportBus[SK_T1].raw));
+    if (sportFresh(sportBus[SK_T2], now))       add("t2", String((int32_t)sportBus[SK_T2].raw));
+    if (sportFresh(sportBus[SK_AIRSPEED], now)) add("air", String(sportKnots10ToKmh10(sportBus[SK_AIRSPEED].raw) / 10.0f, 1));
+    j += "}";
+    return j;
+}
 
 #endif // ARDUINO

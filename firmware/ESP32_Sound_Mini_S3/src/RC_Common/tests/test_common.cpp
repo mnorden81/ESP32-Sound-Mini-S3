@@ -20,6 +20,7 @@
 #include "settings_common.h"
 #include "config_backup.h"
 #include "leak_sensor.h"
+#include "sport_decode.h"
 
 class FakeStream : public Stream {
 public:
@@ -450,6 +451,36 @@ void test_leak_lua_fields() {
     TEST_ASSERT_EQUAL_INT(2, tLeakSaves);
 }
 
+// RC_Common 1.9.0: S.Port -> CRSF Umrechnungen
+static void test_sport_decode(void) {
+    TEST_ASSERT_EQUAL(SK_CELLS, sportKind(0x0300));
+    TEST_ASSERT_EQUAL(SK_CELLS, sportKind(0x030F));
+    TEST_ASSERT_EQUAL(SK_GPS_LATLON, sportKind(0x0800));
+    TEST_ASSERT_EQUAL(SK_GPS_ALT, sportKind(0x0820));
+    TEST_ASSERT_EQUAL(SK_GPS_SPEED, sportKind(0x0830));
+    TEST_ASSERT_EQUAL(SK_GPS_COURSE, sportKind(0x0840));
+    TEST_ASSERT_EQUAL(SK_NONE, sportKind(0x0850));      // GPS Zeit: nicht gebraucht
+    TEST_ASSERT_EQUAL(SK_VSPEED, sportKind(0x0110));
+    TEST_ASSERT_EQUAL(SK_VFAS, sportKind(0x0210));
+    TEST_ASSERT_EQUAL(SK_T2, sportKind(0x0410));
+    TEST_ASSERT_EQUAL(SK_AIRSPEED, sportKind(0x0A00));
+    // 51,227741 N = 3073,66446 min -> 30736644 (min*1e4)
+    uint32_t lat = 30736645UL;
+    TEST_ASSERT_FALSE(sportGpsIsLon(lat));
+    TEST_ASSERT_INT32_WITHIN(20, 512277410, sportGpsDegE7(lat));
+    // 6,773456 W als Laenge, negativ
+    uint32_t lon = 0x80000000UL | 0x40000000UL | 4064074UL;
+    TEST_ASSERT_TRUE(sportGpsIsLon(lon));
+    TEST_ASSERT_INT32_WITHIN(20, -67734566, sportGpsDegE7(lon));
+    TEST_ASSERT_EQUAL_UINT16(185, sportKnotsMilliToKmh10(10000));   // 10 kn = 18,52 km/h
+    TEST_ASSERT_EQUAL_UINT16(185, sportKnots10ToKmh10(100));        // 10 kn
+    TEST_ASSERT_EQUAL_INT32(123, sportCmToM(12345));
+    TEST_ASSERT_EQUAL_INT32(-5, sportCmToM((uint32_t)-450));
+    TEST_ASSERT_EQUAL_INT32(1235, sportCmToDm(12345));
+    TEST_ASSERT_EQUAL_UINT16(126, sportCentiToDeci(1255));          // 12,55 V -> 12,6 V
+    TEST_ASSERT_EQUAL_UINT16(100, sportCourse(36100));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_sport_poll_ids);
@@ -478,6 +509,7 @@ int main(int, char**) {
     RUN_TEST(test_backup_prune_per_kind);
     RUN_TEST(test_leak_sanitize_and_threshold);
     RUN_TEST(test_leak_lua_fields);
+    RUN_TEST(test_sport_decode);
     return UNITY_END();
 }
 

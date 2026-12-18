@@ -449,6 +449,35 @@ static void test_last_rc_frame_time(void) {
     TEST_ASSERT_EQUAL_UINT32(1234, crsf.getLastRcFrameMs());
 }
 
+static void test_folder_large_is_chunked(void) {
+    // 1.2.3: Sound-Basis "Einstellungen (ELRS CRSF)" mit 29 Kindern ergab
+    // 66 Byte in einem 64-Byte-Paket (Stack smashing). Jetzt in Chunks.
+    crsf.setDeviceAddress(0xC4);
+    uint8_t kids[29];
+    for (int i = 0; i < 29; i++) kids[i] = 25 + i;
+    std::vector<uint8_t> payload;
+    int chunk = 0, remaining = -1;
+    do {
+        io.tx.clear();
+        io.feed(frame(CRSF_FRAMETYPE_PARAMETER_READ, {0xC4, 0xEF, 24, (uint8_t)chunk}, 0xEE));
+        crsf.read_packets(0);
+        crsf.send_param_response_CRSF_FOLDER(24, 0, "Einstellungen (ELRS CRSF)", kids, 29);
+        size_t n = io.tx[1] + 2;
+        TEST_ASSERT_EQUAL_UINT32(n, io.tx.size());
+        TEST_ASSERT_TRUE(n <= 64);
+        assert_valid_frame(io.tx);
+        remaining = io.tx[6];
+        payload.insert(payload.end(), io.tx.begin() + 7, io.tx.end() - 1);
+        chunk++;
+    } while (remaining > 0 && chunk < 10);
+    TEST_ASSERT_EQUAL_INT(2, chunk);
+    TEST_ASSERT_EQUAL_STRING("Einstellungen (ELRS CRSF)", (const char*)&payload[2]);
+    size_t k = 2 + 26;
+    for (int i = 0; i < 29; i++) TEST_ASSERT_EQUAL_UINT8(25 + i, payload[k + i]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, payload[k + 29]);
+    TEST_ASSERT_EQUAL_UINT32(k + 30, payload.size());
+}
+
 static void test_folder_from_array_matches_list(void) {
     const uint8_t kids[] = {1, 2, 3};
     crsf.send_param_response_CRSF_FOLDER(0, 0, "ROOT", kids, 3);
@@ -472,6 +501,7 @@ int main(int, char**) {
     RUN_TEST(test_parameter_write_is_stored);
     RUN_TEST(test_device_info_layout);
     RUN_TEST(test_folder_length_without_extra_byte);
+    RUN_TEST(test_folder_large_is_chunked);
     RUN_TEST(test_mwset_command_crc);
     RUN_TEST(test_mwprop_has_command_crc);
     RUN_TEST(test_text_selection_chunks);

@@ -105,6 +105,33 @@ function rcFillBaud(sel,cur){
   if(cur!==undefined&&cur!==null)sel.value=String(cur);
 }
 function rcBaudName(v){var i=RC_BAUD_VALUES.indexOf(+v);return i>=0?RC_BAUDS.split(';')[i]:String(v);}
+// 1.9.3: S.Port komplett fuer die Debug-Seiten aller Module. Liefern Zeilen
+// [Bezeichnung, Wert-HTML]; jede Seite stellt sie in ihrem eigenen Stil dar.
+// b = sportBusJson(), sc = sportScanJson()
+function rcSportBusRows(b){
+  var L=[];if(!b)return L;
+  if(b.gps)L.push(['GPS',b.gps.lat+', '+b.gps.lon+(b.gps.alt!==undefined?' &middot; '+b.gps.alt+' m':'')+(b.gps.kmh!==undefined?' &middot; '+b.gps.kmh+' km/h':'')+(b.gps.crs!==undefined?' &middot; '+b.gps.crs+'&deg;':'')]);
+  if(b.sats!==undefined)L.push(['GPS Satelliten',b.sats+(b.gps?'':' (noch keine Position)')]);
+  if(b.alt!==undefined)L.push(['Vario H&ouml;he',b.alt+' m']);
+  if(b.vs!==undefined)L.push(['Vario Steigen',b.vs+' m/s']);
+  if(b.vfas!==undefined)L.push(['FAS Spannung',b.vfas+' V']);
+  if(b.curr!==undefined)L.push(['FAS Strom',b.curr+' A']);
+  if(b.fuel!==undefined)L.push(['Tank',b.fuel+' %']);
+  if(b.rpm!==undefined)L.push(['Drehzahl',b.rpm+' U/min']);
+  if(b.t1!==undefined)L.push(['Temperatur 1',b.t1+' &deg;C']);
+  if(b.t2!==undefined)L.push(['Temperatur 2',b.t2+' &deg;C']);
+  if(b.air!==undefined)L.push(['Fahrt',b.air+' km/h']);
+  return L;
+}
+function rcSportScanRows(sc){
+  var L=[];if(!sc||!sc.ids)return L;
+  sc.ids.forEach(function(e){
+    var st=e.age<3000?'<span style="color:#3fb950">aktiv</span>':'<span style="color:#d29922">vor '+Math.round(e.age/1000)+' s</span>';
+    L.push(['ID '+e.id+' (0x'+e.poll+')',st+', '+e.frames+' Antworten<br><span style="font-family:monospace;font-size:11px;opacity:.7">'+
+      e.d.map(function(d){return 'Data-ID 0x'+d[0]+' &times;'+d[1]+' = 0x'+d[2];}).join('<br>')+'</span>']);
+  });
+  return L;
+}
 // before (optional): laeuft nach der Bestaetigung vor dem Upload und darf
 // ein Promise liefern, z. B. ein automatisches Backup (rcBackupSnapshot).
 // 1.8.0: o.text = Zusatz im Sperr-Hinweis (z. B. 'Sound ist angehalten.').
