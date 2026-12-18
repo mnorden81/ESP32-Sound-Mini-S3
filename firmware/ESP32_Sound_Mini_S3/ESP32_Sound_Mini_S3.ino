@@ -89,7 +89,7 @@
 #include "mem_info.h"
 #include "sound_map.h"
 
-uint16_t Version = 24; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
+uint16_t Version = 25; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
 char versionString[6];
 // Port C (GPS) kann beim Mini nicht mit Port A kollidieren (CRSF-only). Die
 // Variable bleibt, weil die Weboberflaeche sie im Debug-JSON meldet.
@@ -292,7 +292,6 @@ static bool testSoundActive[RCSOUND_NUM_SLOTS]={};
 
 // ── CRSF Quelle EIN: Auswahl L/H/EK/MKan/Dauer/Aus ────────────────────
 static const char* EIN_SEL_STR = "L;H;EK;MKan;Dauer;Aus";
-static constexpr uint8_t EIN_SEL_MAX = 5;
 static uint8_t einSelVal(int cfg) {
     uint8_t t = einTyp(cfg);
     // Auswahl-Index: 0=L,1=H,2=EK,3=MKan,4=Dauer,5=Aus
@@ -998,10 +997,10 @@ void loop() {
     }
 
     // NVS-Speicher: 500 ms nach der letzten Aenderung schreiben, und nicht
-    // waehrend des Cooldowns nach einer SD-Schreibaktivitaet (Brownout-Schutz,
-    // siehe WebServerManager::sdActivityCooldownActive()). Einzige Stelle, an
+    // waehrend des Cooldowns nach einer Schreibaktivitaet im Flash (Brownout-Schutz,
+    // siehe WebServerManager::fsActivityCooldownActive()). Einzige Stelle, an
     // der im Betrieb gespeichert wird.
-    if(configDirty&&(millis()-configDirtyMs)>=500UL&&!WebServerManager::sdActivityCooldownActive())
+    if(configDirty&&(millis()-configDirtyMs)>=500UL&&!WebServerManager::fsActivityCooldownActive())
         saveConfigForce();
 
     wifiFailsafeCheck();

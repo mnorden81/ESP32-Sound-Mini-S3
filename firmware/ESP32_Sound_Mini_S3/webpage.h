@@ -421,7 +421,7 @@ Datei exportieren.
 <div class="card" id="c-ota" style="margin-top:10px">
 <div class="card-title">Firmware-Update (OTA)</div>
 <div style="font-size:12px;color:var(--sub);margin-bottom:10px">
-Spielt eine mit PlatformIO gebaute .bin-Datei direkt per WLAN auf das
+Spielt eine mit der Arduino-IDE gebaute .bin-Datei direkt per WLAN auf das
 Modul auf - Ausbauen und USB-Flashen ist damit nicht mehr noetig.
 </div>
 <button class="btn btn-s" onclick="document.getElementById('ota-file').click()">&#8679; Firmware-Datei waehlen (.bin)</button>
@@ -968,7 +968,7 @@ var h='<div class="row"><span class="lbl">Rohbytes empfangen</span><span style="
 '<div class="row"><span class="lbl">Letzte Poll-ID (Echo)</span><span style="font-family:var(--mono)">'+s.last_poll_id+'</span></div>';
 var hint='';
 if(s.raw_bytes==0) hint='Es kommen ueberhaupt keine Bytes an - Verkabelung/Diode/Baudrate (57600, invertiert) pruefen.';
-else if(s.valid_frames==0 && s.no_response>0) hint='Polls werden gesendet, aber es kommt nie ein gueltiges DATA_FRAME zurueck - passt die konfigurierte Physical ID (Seite 12) zu den tatsaechlich angeschlossenen FLVSS/MLVSS-Sensoren?';
+else if(s.valid_frames==0 && s.no_response>0) hint='Polls werden gesendet, aber es kommt nie ein gueltiges DATA_FRAME zurueck - passt die eingestellte Sensor-ID (Reiter LiPo) zu den tatsaechlich angeschlossenen FLVSS/MLVSS-Sensoren?';
 else if(s.crc_errors>s.valid_frames) hint='Viele CRC-Fehler im Verhaeltnis zu gueltigen Frames - deutet auf Stoerungen oder eine wacklige Verbindung hin.';
 if(hint) h+='<div style="font-size:11px;color:var(--sub);margin-top:8px">'+hint+'</div>';
 sd.innerHTML=h;
