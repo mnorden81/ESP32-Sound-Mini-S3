@@ -2,6 +2,14 @@
 
 Die Version wird bei jeder Änderung erhöht, weil sie als CRSF „Parameter Version Number“ an den Sender geht. Ab v0.09 gilt jede Version für S3 und C3. Neueste Version oben.
 
+## v0.26 (RC_Common 1.9.3)
+- **S.Port wie bei FrSky (aus der Sound-Basis v7.40–v7.43):** Das Modul pollt jede ID, die am S.Port-Bus antwortet, nicht mehr nur die zwei LiPo-IDs. Mehrere Sensoren an einer Leitung funktionieren wie an einem FrSky-Empfänger.
+- **Bis zu 6 LiPo-Sensoren:** „LiPo Sensor 1/2“ bleiben Pack 1/2, jeder weitere FLVSS mit eigener ID bekommt einen eigenen Pack mit eigener Zellen-Quelle (Basis + Pack-Nummer).
+- **Weitere Sensoren:** S.Port-GPS (Position, Höhe, Geschwindigkeit, Kurs, Satelliten; Vorrang vor einem NMEA-GPS), Vario, FAS (Spannung, Strom, Tank), Drehzahl, Temperatur T1/T2 (Quelle 10), Fahrtmesser. Telemetrie reihum, höchstens 2 Frames je 100 ms.
+- **Fix Lua-Menü (CRSF_ESP32 1.2.3):** Ordner werden in Chunks gesendet. Ein großer Ordner passte nicht ins 64-Byte-Paket und führte in der Sound-Basis zur Neustart-Schleife beim Laden des Lua.
+- Weboberfläche: Reiter LiPo zeigt alle erkannten Packs mit ID, die Debug-Karte GPS zeigt auch ein S.Port-GPS, die S.Port-Diagnose zeigt „Telemetrie aus dem S.Port“ und den Bus-Scan.
+- In der Sound-Basis auf Hardware getestet (2 FLVSS + GPS-Koordinator an einer Leitung). Im Sound Mini noch nicht auf Hardware getestet.
+
 ## v0.25
 - **Alte Bedienung per Adresszeile entfernt.** Die Firmware nahm noch Befehle der früheren Original-Webseite an (`/next`, `/back`, `/Sound/on`, `?menu=`, `?VolumenSound=`, `?SoundON=`, `?WiFi_SSID=` usw.). Die heutige Weboberfläche benutzt keinen davon, sie arbeitet nur über `/api/*`. Über `?SoundON=`/`?SoundSPEED=` ließen sich außerdem ungeprüfte Quellwerte setzen. `/save` bleibt und antwortet jetzt mit `{"ok":true}` statt mit der ganzen Seite.
 - Interne Namen ohne „SD“ (das Mini hat keine SD-Karte): `markFsActivity()`, `FS_SAVE_COOLDOWN_MS`, Log `[Upload]`. Unbenutzte Konstante `EIN_SEL_MAX` entfernt.

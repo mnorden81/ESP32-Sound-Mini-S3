@@ -5,7 +5,7 @@
 // Teil von RC_Common: jedes Projekt traegt eine identische Kopie des
 // Ordners RC_Common; Aenderungen immer in allen Kopien nachziehen und
 // CRSF_ESP32_VERSION hochzaehlen. Aenderungshistorie: README.md hier.
-#define CRSF_ESP32_VERSION "1.2.2"
+#define CRSF_ESP32_VERSION "1.2.3"
 
 #include "crsf_platform.h"
 #include "crsf_esp32_protocol.h"
@@ -216,6 +216,7 @@ private:
     uint8_t paramWriteIndex = 0;   // Zu schreibender Parameter-Index
     uint8_t paramWriteValue = 0;   // Zu schreibender Wert
     bool    paramHidden      = false; // RC_Common 1.3.0, siehe setNextParamHidden()
+    void sendParamChunks(uint8_t param_id, const uint8_t* payload, uint16_t p);   // 1.2.3
     uint8_t takeParamHiddenFlag() { uint8_t f = paramHidden ? 0x80 : 0x00; paramHidden = false; return f; }
     uint8_t paramReadSource  = 0xEF; // Source des PARAMETER_READ -> Destination der Antwort
     uint8_t deviceAddress = CRSF_ADDRESS_FLIGHT_CONTROLLER; // eigene CRSF-Adresse (0xC0..0xCF aus WM-Adresse; Default 0xC8)

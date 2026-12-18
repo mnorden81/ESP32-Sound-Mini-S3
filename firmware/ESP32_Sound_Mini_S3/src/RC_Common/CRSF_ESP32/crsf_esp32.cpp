@@ -933,65 +933,44 @@ void CRSF::send_param_response_CRSF_TEXT_SELECTION(
     payload[p++] = 0x00; // default
     payload[p++] = 0x00; // units (null string)
 
-    // ----------------------------------------------------
-    // 2. Chunk-Berechnung
-    // ----------------------------------------------------
-    // Serial.print("Anzahl zu übertragen : ");
-    // Serial.print(p);
+    sendParamChunks(param_id, payload, p);
+}
+
+// Seit 1.2.3 (RC_Common 1.8.5): gemeinsamer Versand fuer lange Eintraege.
+// Schickt nur den Chunk, den der Sender angefragt hat (paramReadChunk).
+// Bis 1.2.2 stand das nur in TEXT_SELECTION; der Ordner wurde ohne Chunks
+// in ein 64-Byte-Paket geschrieben. Ein Ordner mit langem Namen und vielen
+// Kindern (Sound-Basis "Einstellungen (ELRS CRSF)", 29 Kinder) schrieb
+// ueber das Paketende hinaus -> "Stack smashing protect failure".
+void CRSF::sendParamChunks(uint8_t param_id, const uint8_t* payload, uint16_t p)
+{
     const uint8_t MAX_CHUNK = 55; // 64 - Header - CRC -1
-    uint8_t total_chunks = (p + MAX_CHUNK - 1) / MAX_CHUNK;
+    if (p == 0) return;
+    uint16_t chunks16 = (p + MAX_CHUNK - 1) / MAX_CHUNK;
+    uint8_t total_chunks = chunks16 > 255 ? 255 : (uint8_t)chunks16;
 
-    uint16_t offset = 0;
-
-    // Serial.print(" Anzahl zu chunks : ");
-    // Serial.print(total_chunks);
-
-    // ----------------------------------------------------
-    // 3. Nur den angefragten Chunk senden (seit 1.2.1)
-    // ----------------------------------------------------
-    // Vorher gingen alle Chunks auf einmal raus und die Chunk-Nummer der
-    // Anfrage wurde ignoriert. Das ELRS-Lua fragt Chunk 1, 2 ... einzeln an
-    // und bekam jedes Mal wieder Chunk 0 - Eintraege ueber 55 Byte (z. B.
-    // "Port B Baudrate") wurden nie fertig geladen, der ganze Ordner fehlte.
+    // Vorher (bis 1.2.0) gingen alle Chunks auf einmal raus und die
+    // Chunk-Nummer der Anfrage wurde ignoriert. Das ELRS-Lua fragt Chunk
+    // 1, 2 ... einzeln an.
     uint8_t want = paramReadChunk < total_chunks ? paramReadChunk : 0;
     paramReadChunk = 0;
-    offset = (uint16_t)want * MAX_CHUNK;
-    for (uint8_t chunk = want; chunk <= want; chunk++)
-    {
-        uint8_t remaining = total_chunks - chunk - 1;
-        uint8_t size = ((uint16_t)(p - offset) > MAX_CHUNK)
-               ? MAX_CHUNK
-               : (p - offset);
+    uint16_t offset = (uint16_t)want * MAX_CHUNK;
+    uint8_t remaining = total_chunks - want - 1;
+    uint8_t size = ((uint16_t)(p - offset) > MAX_CHUNK) ? MAX_CHUNK : (uint8_t)(p - offset);
 
-    // Serial.print(" remaining  : ");
-    // Serial.print(remaining );
-
-        // Laenge = Typ, Ziel, Absender, ID, Rest-Chunks (5) + Nutzdaten + CRC.
-        // Bis 1.2.0 stand hier 7 + size: ein ungenutztes Byte vor der CRC,
-        // das beim Zusammensetzen mehrerer Chunks mitten in die Optionen geriet.
-        uint8_t len = 6 + size;
-        uint8_t packet[64];
-
-        packet[0] = CRSF_SYNC_byte;
-        packet[1] = len;
-        packet[2] = CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY;
-        packet[3] = paramReadSource;                  // Antwort an Anfragesteller
-        packet[4] = deviceAddress;
-        packet[5] = param_id;
-        packet[6] = remaining;
-
-        memcpy(&packet[7], &payload[offset], size);
-
-        // CRC
-        packet[len + 1] = crc8(&packet[2], len - 1);
-
-        // Senden
-        send_packets(packet, len + 2, 0);
-
-        // delay entfernt - blockiert RC-Loop
-
-        offset += size;
-    }
+    // Laenge = Typ, Ziel, Absender, ID, Rest-Chunks (5) + Nutzdaten + CRC.
+    uint8_t len = 6 + size;
+    uint8_t packet[64];
+    packet[0] = CRSF_SYNC_byte;
+    packet[1] = len;
+    packet[2] = CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY;
+    packet[3] = paramReadSource;                  // Antwort an Anfragesteller
+    packet[4] = deviceAddress;
+    packet[5] = param_id;
+    packet[6] = remaining;
+    memcpy(&packet[7], &payload[offset], size);
+    packet[len + 1] = crc8(&packet[2], len - 1);
+    send_packets(packet, len + 2, 0);
 }
 
 
@@ -1040,44 +1019,26 @@ void CRSF::send_param_response_CRSF_FOLDER(uint8_t param_id, uint8_t parent, con
 
     deviceReadReplyPending = false;
 
-    uint8_t len_name = strlen(name) + 1; // len + null terminator
-    uint8_t len_children = count;
+    // Seit 1.2.3: Nutzdaten Parent, Datentyp, Name, Kinder, 0xFF und
+    // Versand in Chunks wie TEXT_SELECTION (siehe sendParamChunks()).
+    uint8_t payload[2 + 64 + CRSF_PACKET_SIZE + 1];
+    uint16_t p = 0;
+    payload[p++] = parent;                                    // Parent folder
+    payload[p++] = CRSF_FOLDER | takeParamHiddenFlag();       // Datentyp (+ Bit 7 versteckt)
+    size_t ln = name ? strlen(name) : 0;
+    if (ln > 63) ln = 63;
+    if (ln) memcpy(&payload[p], name, ln);
+    p += ln;
+    payload[p++] = 0;
+    if (count > CRSF_PACKET_SIZE) count = CRSF_PACKET_SIZE;
+    for (uint8_t i = 0; i < count; i++) payload[p++] = children[i];
+    payload[p++] = 0xFF;                                      // Ende der Kinderliste
 
-    // Typ, Ziel, Quelle, Nr, Chunks, Parent, Datentyp (7) + Name + Kinder
-    // + 0xFF-Terminator + CRC. Vor v1.0.0 war len um 1 zu gross, dadurch
-    // ging ein uninitialisiertes Byte mit auf den Bus.
-    uint8_t len = 9 + len_name + len_children;
-    uint8_t packet[64];
-    packet[0] = CRSF_SYNC_byte;   // sync
-    packet[1] = len;    // len
-    packet[2] = CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY;   // type
-    packet[3] = paramReadSource;                  // Antwort an Anfragesteller
-    packet[4] = deviceAddress;  // Wir als Geraet
-    packet[5] = param_id; //config field index, parameter field 03
-    packet[6] = 0x00; // chunks remaining, 0 chunks remaining after this one
-    
-    packet[7] = parent; // Parent folder
-    packet[8] = CRSF_FOLDER | takeParamHiddenFlag(); // Data type (+ Bit 7 versteckt)
-
-    strcpy((char*)&packet[9], name); // Name
-
-    // List_of_children
-    int packet_count = 9;
-    for (uint8_t i = 0; i < count; i++) {
-        packet[packet_count + len_name] = children[i];
-        packet_count ++;
-    }
-    
-    //packet[packet_count + len_name] = 0xFF;        // children Liste mit 0xFF abschließen
-    packet[9 + len_name + len_children] = 0xFF;        // children Liste mit 0xFF abschliessen
-
-    packet[packet[1]+1] = crc8(&packet[2], packet[1] - 1);
-
-    send_packets(packet, len + 2, 0);
+    sendParamChunks(param_id, payload, p);
 
 #if DEBUG_CRSF_SEND
     Serial.println("📤 Device Parameter FOLDER sent");
-#endif    
+#endif
 }
 
 void CRSF::send_param_response_CRSF_INFO(uint8_t param_id, uint8_t parent, const char* name, const char* info) {

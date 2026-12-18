@@ -66,12 +66,11 @@ void uartPortsTelemetry(CRSF& crsf) {
     unsigned long now = millis();
     if (now - last < 100) return;
     last = now;
-    if (sportLipoIsActive()) {
-        if (lipoSensor[0].online) sportSendCellsTelemetry(crsf, 0);
-        if (lipoSensor[1].online) sportSendCellsTelemetry(crsf, 1);
-    }
+    // 1.9.0: alle S.Port-Werte reihum (Zellen aller FLVSS, GPS, Vario, ...)
+    if (sportLipoIsActive()) sportSendBusTelemetry(crsf);
     leakTelemetry(crsf);   // 1x pro Sekunde, nur bei Rolle Leck
-    if (gpsIsActive()) {
+    // 1.9.0: S.Port-GPS hat Vorrang (CRSF kennt nur ein GPS)
+    if (gpsIsActive() && !sportGpsFresh()) {
         uint16_t gspd = (uint16_t)(gpsGetSpeedKmh() * 10.0f);   // CRSF: km/h * 10
         crsf.send_tele_GPS(gpsGetLatE7(), gpsGetLonE7(), gspd,
                            gpsGetHeadingCdeg(), gpsGetAltMeters(), gpsGetSatellites());

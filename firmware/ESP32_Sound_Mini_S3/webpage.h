@@ -950,8 +950,13 @@ ff.innerHTML=h;
 }
 var gp=document.getElementById('dbg-gps');
 if(gp&&dbg.gps){
-var g=dbg.gps;
-if(!g.active){gp.innerHTML='<div class="row"><span class="lbl">Status</span><span class="badge bg-r">Kein Port auf GPS</span></div>';}
+var g=dbg.gps,sb=dbg.sport&&dbg.sport.bus;
+if(sb&&(sb.gps||sb.sats!==undefined)){gp.innerHTML='<div class="row"><span class="lbl">Quelle</span><span class="badge bg-g">S.Port-GPS</span></div>'+
+'<div class="row"><span class="lbl">Fix</span><span class="badge '+(sb.gps?'bg-g':'bg-r')+'">'+(sb.gps?'OK':'kein Fix')+'</span></div>'+
+(sb.sats!==undefined?'<div class="row"><span class="lbl">Satelliten</span><span style="font-family:var(--mono)">'+sb.sats+'</span></div>':'')+
+(sb.gps&&sb.gps.kmh!==undefined?'<div class="row"><span class="lbl">Geschwindigkeit</span><span style="font-family:var(--mono)">'+sb.gps.kmh+' km/h</span></div>':'')+
+(g.active?'<div style="font-size:11px;color:var(--sub);margin-top:8px">NMEA-GPS ist aktiv, gesendet wird aber das S.Port-GPS (Vorrang).</div>':'');}
+else if(!g.active){gp.innerHTML='<div class="row"><span class="lbl">Status</span><span class="badge bg-r">Kein Port auf GPS</span></div>';}
 else{gp.innerHTML='<div class="row"><span class="lbl">Baudrate</span><span style="font-family:var(--mono)">'+(g.auto?'Auto ':'')+(g.locked?g.baud:'sucht …')+'</span></div>'+
 '<div class="row"><span class="lbl">Fix</span><span class="badge '+(g.fix?'bg-g':'bg-r')+'">'+(g.fix?'OK':'kein Fix')+'</span></div>'+
 '<div class="row"><span class="lbl">Satelliten</span><span style="font-family:var(--mono)">'+g.sats+'</span></div>'+
@@ -971,6 +976,18 @@ if(s.raw_bytes==0) hint='Es kommen ueberhaupt keine Bytes an - Verkabelung/Diode
 else if(s.valid_frames==0 && s.no_response>0) hint='Polls werden gesendet, aber es kommt nie ein gueltiges DATA_FRAME zurueck - passt die eingestellte Sensor-ID (Reiter LiPo) zu den tatsaechlich angeschlossenen FLVSS/MLVSS-Sensoren?';
 else if(s.crc_errors>s.valid_frames) hint='Viele CRC-Fehler im Verhaeltnis zu gueltigen Frames - deutet auf Stoerungen oder eine wacklige Verbindung hin.';
 if(hint) h+='<div style="font-size:11px;color:var(--sub);margin-top:8px">'+hint+'</div>';
+if(s.bus){
+var L=rcSportBusRows(s.bus);
+h+='<div style="margin-top:10px;font-weight:600">Telemetrie aus dem S.Port</div>';
+if(!L.length)h+='<div style="font-size:12px;color:var(--sub)">Au&szlig;er LiPo-Zellen keine Werte erkannt.</div>';
+L.forEach(function(r){h+='<div class="row"><span class="lbl">'+r[0]+'</span><span style="font-family:var(--mono)">'+r[1]+'</span></div>';});
+}
+if(s.scan){
+h+='<div style="margin-top:10px;font-weight:600">Bus-Scan (alle 28 IDs, '+s.scan.polls+' Abfragen)</div>';
+var R=rcSportScanRows(s.scan);
+if(!R.length)h+='<div style="font-size:12px;color:var(--sub)">Noch keine Antwort. Ein Durchlauf dauert etwa 2,5 s.</div>';
+R.forEach(function(r){h+='<div class="row"><span class="lbl">'+r[0]+'</span><span>'+r[1]+'</span></div>';});
+}
 sd.innerHTML=h;
 }
 var cd=document.getElementById('dbg-crsf-diag');
@@ -1009,7 +1026,7 @@ return;
 var sp=dbg.sport,h='';
 sp.packs.forEach(function(p,i){
 h+='<div style="margin-bottom:14px">';
-h+='<div class="row"><span style="font-weight:700">Pack '+(i+1)+'</span>';
+h+='<div class="row"><span style="font-weight:700">Pack '+(i+1)+(p.id?' (ID '+p.id+')':'')+'</span>';
 h+='<span class="badge '+(p.online?'bg-g':'bg-s')+'">'+(p.online?'online':'offline')+'</span></div>';
 if(p.online){
 h+='<div class="row"><span class="lbl">Gesamt</span><span style="font-weight:700">'+p.total.toFixed(2)+' V</span></div>';
