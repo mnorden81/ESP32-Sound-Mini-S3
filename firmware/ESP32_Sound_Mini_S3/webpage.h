@@ -558,7 +558,7 @@ manuell ausgeschaltet wird oder das Modul neu startet - kein
 <span class="lbl">LiPo Quelle</span>
 <select id="psrc" style="width:auto"></select>
 </div>
-<div style="font-size:11px;color:var(--sub);margin-bottom:10px">Nummer der Zellspannungen im Sender (Sensor 1 und 2). Haben mehrere Module LiPo-Sensoren, jedem Modul eine eigene Quelle geben. Wirkt sofort.</div>
+<div style="font-size:11px;color:var(--sub);margin-bottom:10px">Nummer der Zellspannungen von Pack 1 im Sender, die weiteren Packs zählen hoch. Haben mehrere Module LiPo-Sensoren, jedem Modul eine eigene Quelle geben. Wirkt sofort.</div>
 <button class="btn btn-p" onclick="saveLipo()">Speichern</button>
 </div>
 <div class="card">

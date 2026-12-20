@@ -79,7 +79,7 @@
 #include "pins.h"
 #include "WebServerManager.h"
 #include "src/RC_Common/uart_ports.h"     // Port B/C: Rollen starten, Telemetrie
-#include "src/RC_Common/sport_lipo.h"
+#include "src/RC_Common/sport_bus.h"
 #include "src/RC_Common/lua_menu.h"       // CRSF-/Lua-Menue als Tabelle
 #include "src/RC_Common/wifi_failsafe.h"
 #include "src/RC_Common/status_led.h"
@@ -89,7 +89,7 @@
 #include "mem_info.h"
 #include "sound_map.h"
 
-uint16_t Version = 27; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
+uint16_t Version = 28; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
 char versionString[6];
 // Port C (GPS) kann beim Mini nicht mit Port A kollidieren (CRSF-only). Die
 // Variable bleibt, weil die Weboberflaeche sie im Debug-JSON meldet.

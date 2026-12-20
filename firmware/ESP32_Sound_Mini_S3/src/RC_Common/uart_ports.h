@@ -3,7 +3,7 @@
 // Jedes Modul beschreibt seine Zusatz-UARTs als Tabelle (Name, UART, Pins,
 // gewaehlte Rolle und Baudrate). uartPortsBegin() startet daraus:
 //   CRSF   -> Router der CRSF-Bibliothek (Modulkette), nur wenn Port A CRSF ist
-//   S.Port -> sport_lipo (FLVSS/MLVSS-Zellspannungen)
+//   S.Port -> sport_bus (alle Sensoren am S.Port-Bus)
 //   GPS    -> gps_speed (bei "Auto" sucht der Port die Baudrate selbst)
 //   Raw    -> UART offen, Firmware wertet nichts aus
 // S.Port, GPS und Raw laufen nur auf einem Port; doppelt gewaehlt bleibt

@@ -15,10 +15,10 @@ Gemeinsame Basis aller ESP32-Firmwaren (RC-Multiswitch C3/S3, Multiswitch Basis 
 
 | Datei | Inhalt |
 |---|---|
-| `CRSF_ESP32/` | CRSF-Bibliothek 1.2.0 mit Router für die Modulkette (eigene README) |
+| `CRSF_ESP32/` | CRSF-Bibliothek 1.2.4 mit Router für die Modulkette (eigene README) |
 | `uart_roles.*` | Rollen der Zusatz-UARTs, überall gleich nummeriert: 0 Aus, 1 CRSF, 2 S.Port, 3 GPS, 4 Raw. Baudratenliste mit „Auto“, Umrechnung alter NVS-Werte |
 | `uart_ports.*` | Startet Port B/C nach Rolle (CRSF-Router, S.Port, GPS, Raw), erkennt doppelte Rollen, sendet die Telemetrie |
-| `sport_lipo.*` | FrSky S.Port Master für FLVSS/MLVSS → CRSF-Zellspannungen |
+| `sport_bus.*` | FrSky S.Port Master (bis 1.10.0 `sport_lipo.*`): alle Sensoren am Bus → CRSF (Zellen, GPS, Vario, FAS, RPM, Temperatur, Airspeed) |
 | `gps_speed.*` | NMEA-GPS → CRSF-GPS-Telemetrie und Geschwindigkeit |
 | `gps_autobaud.*` | Baudrate „Auto“ für GPS: Suche 9600/115200/38400/57600/19200, Umstellung auf 115200 und 10 Hz (CASIC/ATGM336H und u-blox M8/M9/M10), neue Suche nach 3 s ohne Daten |
 | `lua_menu.*` | Lua-Parametermenü als Tabelle (Vorbild G030/WMuCpp), Felder per `view()` umbenennbar, sperrbar und ausblendbar |
@@ -49,6 +49,7 @@ Im Namensraum des jeweiligen Projekts: `ssid pass wip dnam madr wfauto wftmo wfa
 | 1.4.0 | 1.1.1 | Einheitliche Status-LED: `statusLedLook()` liefert Farbe und Muster (Farben wie beim CRSF-Router, „kein Signal“ jetzt rot Aufblitzen 100/900 ms statt aus), `StatusLed::update(mode, now, dupAddress, wifiOn)`, `setRgbOrder()` für LEDs mit RGB-Folge (ESP32-S3-Zero), `showBootWindow()`/`statusLedBootOn()` für das BOOT-Fenster. Einfache LEDs unverändert. Zuerst im RC-Multiswitch-Sound-S3, gleichzeitig in allen Kopien |
 
 | 1.6.0 | 1.2.1 | S.Port-Sensoren einstellbar: `sportPollOptions()`/`sportPollToIndex()`/`sportPollFromIndex()` (Physical ID 1–28 mit Poll-Byte) und Zellen-Quelle `sportSourceOptions()`/`sportSourceBase()` (1+2 … 15+16) in `uart_roles.*`, `sportLipoUseSourceIndex()` in `sport_lipo.*`. So stören sich LiPo-Sensoren an mehreren Modulen nicht mehr (EdgeTX unterscheidet die Zellen nach Quelle). `/rc_common.js`: `RC_SPORT_IDS`, `RC_SPORT_POLL`, `RC_SPORT_SRC`, `rcFillSportId()`. Werkseinstellung unverändert (A1/22, Quelle 1+2) |
+| 1.10.1 | 1.2.4 | Aufräumen ohne neue Funktion: `sport_lipo.*` heißt jetzt `sport_bus.*` (macht seit 1.9.0 den ganzen S.Port-Bus; Funktionsnamen bleiben), Reste des alten Diagnose-Sweeps (`SPORT_DEBUG_PROBE`) entfernt, Texte „beide Packs/Sensor 1/2“ angepasst. CRSF_ESP32 1.2.4: rund 300 Zeilen ungenutzter Code und auskommentierte Debug-Ausgaben entfernt |
 | 1.10.0 | 1.2.3 | Funk (`funk_link`, Ideen aus Wilhelm Meiers ESP-NOW v5): **Bündel** `PKT_BUNDLE` (mehrere CRSF-Frames je Funkpaket, Kanal-Frame schickt sofort, sonst nach 3 ms; nur an Gegenstellen, die im Ping `caps` Bit 0 melden, ältere bekommen weiter ein Paket je Frame), **ELRS-Link-Status** (Zentrale wertet die Link-Statistik 0x14 aus und schickt ihn in jedem Bündel mit, Teilnehmer gibt bei „Link weg“ keine Kanäle mehr aus), **Selbstheilung** (keine Sende-Quittung 200 ms oder 50 Sendefehler hintereinander = ESP-NOW-Neustart). `/api/funk`: `elrs`, `restarts`, `bundles_out/in`, `elrs_drop`, je Gegenstelle `bundle`. Neue Datei `funk_bundle.h` (ohne ESP32, Host-Test `test_funk.cpp`, Kopie im ESP32_ESP-NOW_CRSF-Link) |
 | 1.9.3 | 1.2.3 | S.Port komplett in allen Modulen: `sportPackPoll()` (Poll-Byte je Pack für die Web-Listen), `/rc_common.js` mit `rcSportBusRows()` und `rcSportScanRows()` (Telemetrie aus dem S.Port und Bus-Scan als Zeilen für jede Debug-Seite) |
 | 1.9.2 | 1.2.3 | S.Port: `sportGetValidFrames()` zählt alle CRC-gültigen Frames (GPS usw.), nicht nur Zellen. Zuerst in der Sound-Basis (v7.42) |
