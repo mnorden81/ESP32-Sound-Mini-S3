@@ -1,5 +1,5 @@
 /*
- * sport_lipo.cpp  –  RC_Common (Rolle "S.Port", aus ESP32-RC-Sound v7)
+ * sport_bus.cpp  –  RC_Common (bis 1.10.0 sport_lipo.cpp) (Rolle "S.Port", aus ESP32-RC-Sound v7)
  *
  * S.Port Master: ESP32 pollt FrSky FLVSS/MLVSS Sensoren und parst
  * Einzelzell-Spannungen. Automatische Erkennung der Zellanzahl (1–6S).
@@ -23,7 +23,7 @@
  */
 
 #ifdef ARDUINO   // nur Firmware, nicht in den Host-Tests
-#include "sport_lipo.h"
+#include "sport_bus.h"
 #include "uart_roles.h"
 #include "CRSF_ESP32/crsf_esp32.h"
 #include "sport_decode.h"
@@ -76,8 +76,8 @@ static uint8_t      lastPollId   = 0;   // Poll-ID der zuletzt gesehenen Antwort
 // Jeder dritte Poll-Zeitschlitz fragt reihum eine der 28 Physical IDs ab,
 // wie ein FrSky-Empfaenger. Fuer jede ID, die antwortet, merkt sich die
 // Firmware die Data-IDs (bis SPORT_SCAN_MAX_DIDS) mit letztem Rohwert. Das
-// zeigt die Weboberflaeche (sportScanJson()). Die Telemetrie aendert sich
-// dadurch nicht: ausgewertet werden weiter nur die Zellen der zwei LiPo-IDs.
+// zeigt die Weboberflaeche (sportScanJson()). Seit 1.9.0 wertet der Master
+// jede antwortende ID auch fuer die Telemetrie aus (siehe unten).
 static constexpr uint8_t SPORT_SCAN_IDS      = 28;
 static constexpr uint8_t SPORT_SCAN_MAX_DIDS = 8;
 static constexpr uint8_t SPORT_SCAN_EVERY    = 3;   // jeder 3. Poll ist ein Scan-Poll
@@ -125,13 +125,6 @@ static uint32_t g_sportNoResponseCount = 0;
 // sportProcessByte() fuer lastUpdateMs genutzt. So rechnet der Timeout-Check
 // mit exakt demselben Zeitstempel -> kein vorzeichenloser Unterlauf moeglich.
 // sportNow ist oben beim Bus-Scan definiert (Startwert 0).
-
-#if SPORT_DEBUG_PROBE
-// Globale Zähler für den Diagnose-Sweep (werden in sportProcessByte erhöht)
-uint32_t g_probeResp   = 0;
-uint8_t  g_probeCells2 = 0;
-uint8_t  g_probeCells3 = 0;
-#endif
 
 // ── S.Port komplett (1.9.0): erkannte Werte ───────────────────────────
 // Je Art (sport_decode.h) letzter Rohwert + Zeitstempel. GPS-Breite und

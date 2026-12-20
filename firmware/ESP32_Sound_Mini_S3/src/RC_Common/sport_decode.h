@@ -5,14 +5,14 @@
  * sport_decode.h  –  RC_Common 1.9.0
  *
  * Reine Umrechnungen FrSky S.Port -> CRSF, ohne Arduino (Host-Tests in
- * tests/test_common.cpp). Benutzt von sport_lipo.cpp (S.Port-Master).
+ * tests/test_common.cpp). Benutzt von sport_bus.cpp (S.Port-Master).
  *
  * Data-IDs (FrSky, je Sensor 16 Instanzen, untere 4 Bit = Instanz):
  *   0x0100 Hoehe (cm)            -> CRSF 0x09 Baro-Hoehe (dm)
  *   0x0110 Steigen (cm/s)        -> CRSF 0x09 Steigen (cm/s)
  *   0x0200 Strom (0,1 A)         -> CRSF 0x08 Akku Strom (0,1 A)
  *   0x0210 Spannung VFAS (0,01 V)-> CRSF 0x08 Akku Spannung (0,1 V)
- *   0x0300 Zellen (FLVSS)        -> CRSF 0x0E Spannungen (sport_lipo.cpp)
+ *   0x0300 Zellen (FLVSS)        -> CRSF 0x0E Spannungen (sport_bus.cpp)
  *   0x0400 / 0x0410 Temp T1/T2 (°C) -> CRSF 0x0D Temperatur (0,1 °C)
  *   0x0500 Drehzahl (U/min)      -> CRSF 0x0C Drehzahl
  *   0x0600 Tank (%)              -> CRSF 0x08 Akku Rest (%)

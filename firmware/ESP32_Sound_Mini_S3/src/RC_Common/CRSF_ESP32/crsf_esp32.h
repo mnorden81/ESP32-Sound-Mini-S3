@@ -5,7 +5,7 @@
 // Teil von RC_Common: jedes Projekt traegt eine identische Kopie des
 // Ordners RC_Common; Aenderungen immer in allen Kopien nachziehen und
 // CRSF_ESP32_VERSION hochzaehlen. Aenderungshistorie: README.md hier.
-#define CRSF_ESP32_VERSION "1.2.3"
+#define CRSF_ESP32_VERSION "1.2.4"
 
 #include "crsf_platform.h"
 #include "crsf_esp32_protocol.h"
@@ -82,16 +82,12 @@ public:
     void read_packets(uint8_t debug);
     void send_packets(byte* buffer, size_t length, uint8_t debug);
 
-    void send_rc_channels_packed();
-    void send_ping();
     // paramVersion: CRSF "Parameter Version Number". Die Projekte uebergeben
     // die Firmware-Version, damit Konfiguratoren (z. B. TBS Agent) eine
     // geaenderte Parameterstruktur erkennen und neu einlesen.
     void send_device_info(const char* name, uint8_t parameter, uint8_t paramVersion = 0);
     void send_param_response_CRSF_UINT8(uint8_t param_id, uint8_t parent, const char* name, uint8_t val, uint8_t min, uint8_t max, const char* unit);
-    void send_param_response_CRSF_FLOAT(uint8_t param_id, uint8_t parent,  const char* name, uint32_t val, uint32_t min, uint32_t max, uint32_t default_val, uint8_t decimal_point, uint32_t step_size, const char* unit);
     void send_param_response_CRSF_TEXT_SELECTION(uint8_t param_id, uint8_t parent,  const char* name, const char* options, uint8_t val, uint8_t min, uint8_t max);
-    void send_param_response_CRSF_STRING(uint8_t param_id, uint8_t parent,  const char* name, const char* value, uint8_t val, uint8_t max_length);
     void send_param_response_CRSF_FOLDER(uint8_t param_id, uint8_t parent, const char* name, std::initializer_list<uint8_t> children);
     // Kinderliste als Feld (seit 1.1.0, fuer das tabellengesteuerte Lua-Menue)
     void send_param_response_CRSF_FOLDER(uint8_t param_id, uint8_t parent, const char* name, const uint8_t* children, uint8_t count);
@@ -105,28 +101,19 @@ public:
     void send_tele_RPM(uint8_t rpm_source_id, std::initializer_list<int32_t> rpm_value);
     void send_tele_Temp(uint8_t temp_source_id, std::initializer_list<int32_t> temperature);
     void send_tele_Voltages(uint8_t voltage_source_id, std::initializer_list<int32_t> voltage_values);
-    void send_tele_Attitude(int16_t pitch, int16_t roll, int16_t yaw);
 
     void send_command_MWSET(uint8_t adress, uint8_t state);
-    void send_command_MWSET4(uint8_t adress, uint8_t stateH, uint8_t stateL);
-    void send_command_MWSET4M(uint8_t adress_1, uint8_t stateH_1, uint8_t stateL_1, uint8_t adress_2, uint8_t stateH_2, uint8_t stateL_2);
     void send_command_MWPROP(uint8_t adress, uint8_t channel, uint8_t duty );
 
-    void send_param(uint8_t parameter_number, uint8_t data);
-    void read_param(uint8_t parameter_number, uint8_t parameter_chunk_number);
-
     uint16_t get_crfs_channels(uint8_t ch) const { return channels[ch]; }
-    uint8_t get_crfs_buffer(uint8_t ch) const { return crfs_buffer[ch]; }
     // Separater Puffer fuer MWSET-Kommandos: wird beim Empfang gesichert, damit die
     // spaetere Auswertung in der .ino nicht durch nachfolgende Frames (PING/PARAM) ueberschrieben wird
     uint8_t get_cmd_buffer(uint8_t ch) const { return cmdBuffer[ch]; }
 
-    // Zuletzt empfangene Link-Statistik (0x14) und DEVICE_INFO (0x29)
+    // Zuletzt empfangene Link-Statistik (0x14)
     const LinkStatistics& getLinkStatistics() const { return linkStats; }
-    const DeviceInfo&     getDeviceInfo()     const { return info; }
 
     bool getDeviceInfoReplyPending() const { return deviceInfoReplyPending; }
-    bool getDeviceEntryReplyPending() const { return deviceEntryReplyPending; }
     bool getDeviceReadReplyPending() const { return deviceReadReplyPending; }
     bool getDeviceWriteReplyPending() const { return deviceWriteReplyPending; }
     bool getDeviceCommandReplyPending() const { return deviceCommandReplyPending; }
@@ -135,7 +122,6 @@ public:
     uint8_t getParamReadChunk()  const { return paramReadChunk; }
     uint8_t getParamWriteIndex() const { return paramWriteIndex; }
     uint8_t getParamWriteValue() const { return paramWriteValue; }
-    uint8_t getParamReadSource() const { return paramReadSource; }
     // Naechste Parameter-Antwort als "versteckt" markieren (Bit 7 im
     // Datentyp, CRSF-Spezifikation). Das ELRS-Lua zeigt solche Felder nicht
     // an, laedt sie aber weiter nach. Gilt nur fuer die naechste Antwort
@@ -151,8 +137,6 @@ public:
     void setDeviceReadReplyPending(bool newValue);
     void setDeviceWriteReplyPending(bool newValue);
     void setDeviceCommandReplyPending(bool newValue);
-
-    void set_crsf_channel(uint8_t ch, uint16_t value);
 
     // ── Diagnose-Zaehler (immer aktiv) ──────────────────────────────────
     // Machen "geht nicht" auf der Debug-Seite direkt sichtbar (kommen
@@ -171,7 +155,6 @@ private:
     void updateChannels();
     void updateLink_Statistics();
     void updateDevice_Info();
-    void print_channels();
     void crsfDataReceive();
 
     // Router

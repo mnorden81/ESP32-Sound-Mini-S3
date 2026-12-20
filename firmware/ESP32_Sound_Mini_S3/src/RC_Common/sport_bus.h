@@ -1,8 +1,8 @@
-#ifndef SPORT_LIPO_H
-#define SPORT_LIPO_H
+#ifndef SPORT_BUS_H
+#define SPORT_BUS_H
 
 /*
- * sport_lipo.h  –  RC_Common (Rolle "S.Port" auf einem Zusatz-UART, siehe
+ * sport_bus.h  –  RC_Common (bis 1.10.0 sport_lipo.h) (Rolle "S.Port" auf einem Zusatz-UART, siehe
  * uart_roles.h; urspruenglich aus ESP32-RC-Sound v7)
  *
  * S.Port Master-Polling (seit 1.9.0 wie ein FrSky-Empfaenger: alle
@@ -25,14 +25,16 @@
  *   Leitung nur nach HIGH ziehen. Ohne Widerstand haengt die Leitung
  *   zwischen den Telegrammen offen.
  *
- * Sensor Poll-IDs (Werkseinstellung, im Projekt per Lua/Web aenderbar,
- * Liste siehe sportPollOptions() in uart_roles.h):
- *   Sensor 1 (Pack 1): Physical ID 2 → Poll-Byte 0xA1 (FLVSS ab Werk)
- *   Sensor 2 (Pack 2): Physical ID 3 → Poll-Byte 0x22 (umprogrammieren)
+ * Alle antwortenden IDs am Bus werden automatisch gefunden. "LiPo Sensor
+ * 1/2" (Lua/Web, Liste siehe sportPollOptions() in uart_roles.h) legt nur
+ * fest, welche FLVSS Pack 1 und Pack 2 werden; jeder weitere FLVSS wird
+ * Pack 3..6:
+ *   Pack 1: Werkseinstellung Physical ID 2 → Poll-Byte 0xA1 (FLVSS ab Werk)
+ *   Pack 2: Werkseinstellung Physical ID 3 → Poll-Byte 0x22
  *
- * CRSF-Telemetrie: Frame 0x0E, Quelle sportSourceBase(Index) fuer Sensor 1
- * und +1 fuer Sensor 2 (Werkseinstellung 1+2). Mehrere Module mit LiPo-
- * Sensoren brauchen verschiedene Quellen (sportLipoUseSourceIndex()).
+ * CRSF-Telemetrie: Frame 0x0E, Quelle sportSourceBase(Index) fuer Pack 1,
+ * +1 fuer Pack 2 usw. Mehrere Module mit LiPo-Sensoren brauchen
+ * verschiedene Quellen (sportLipoUseSourceIndex()).
  *
  * ⚠ 12S Hinweis: Bei 2×6S in Reihe darf GND NUR am ersten Sensor
  *   angeschlossen werden. Am zweiten Sensor entsteht sonst ein Kurzschluss!
@@ -72,9 +74,6 @@ class CRSF;
 // Fuer Normalbetrieb auf 0. Zum Debuggen auf 1 setzen.
 #define SPORT_DEBUG_RAW    0
 
-// SPORT_DEBUG_PROBE = 1 : Diagnose-Sweep (deaktiviert, war fehlerhaft).
-#define SPORT_DEBUG_PROBE  0
-#define SPORT_PROBE_PHASE_MS 5000   // Dauer pro ID-Phase im Sweep (ms)
 
 // ── Datenstruktur pro Sensor ──────────────────────────────────────────
 struct LipoSensorData {
@@ -102,9 +101,9 @@ void    sportLipoUseSourceIndex(const uint8_t* index);
 void    sportLipoUpdate();              // Non-blocking, in loop() aufrufen
 bool    sportLipoIsActive();            // true = UART initialisiert (ein Port hat die Rolle S.Port)
 
-float   sportGetTotalVoltage();         // Gesamtspannung beider Packs (V)
+float   sportGetTotalVoltage();         // Gesamtspannung aller Packs (V)
 float   sportGetMinCell();              // Niedrigste Einzelzelle aller Packs (V)
-uint8_t sportGetTotalCells();           // Gesamtzellanzahl beider Packs
+uint8_t sportGetTotalCells();           // Gesamtzellanzahl aller Packs
 uint8_t sportCalcSoC(float minCell);    // SoC aus min. Zellspannung (0–100%)
 void    sportSendCellsTelemetry(CRSF& crsf, uint8_t sensorIdx); // CRSF Voltages senden
 
@@ -123,7 +122,6 @@ uint8_t  sportGetLastPollId();      // zuletzt gesehene Poll-ID (eigene oder fre
 // Jeder 3. Poll fragt reihum alle 28 Physical IDs ab (wie ein FrSky-
 // Empfaenger). Liefert {"polls":n,"ids":[{"id":2,"poll":"A1","age":ms,
 // "frames":n,"d":[["0300",anzahl,"rohwert"],...]},...]} fuer die Web-Diagnose.
-// Telemetrie unveraendert (nur Zellen der zwei LiPo-IDs).
 String   sportScanJson();
 
 // ── S.Port komplett (RC_Common 1.9.0) ─────────────────────────────────

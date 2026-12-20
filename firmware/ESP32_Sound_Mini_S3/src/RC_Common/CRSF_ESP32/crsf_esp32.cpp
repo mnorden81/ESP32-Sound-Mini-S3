@@ -154,15 +154,6 @@ void CRSF::updateLink_Statistics() {
     linkStats.downlinkSNR    = (int8_t)crfs_buffer[12];
     linkStats.lastUpdate     = millis();
 
-/*
-    Serial.println("📡 LinkStatistics empfangen:");
-    Serial.printf("  ➤ Uplink     : RSSI %ddBm | LQ %d%% | SNR %ddB\n", linkStats.uplinkRSSI, linkStats.uplinkLQ, linkStats.uplinkSNR);
-    Serial.printf("  ➤ Downlink   : RSSI %ddBm | LQ %d%% | SNR %ddB\n", linkStats.downlinkRSSI, linkStats.downlinkLQ, linkStats.downlinkSNR);
-    Serial.printf("  ➤ TX Power   : %dmW\n", linkStats.txPower);
-    Serial.printf("  ➤ RF Mode    : %d\n", linkStats.rfMode);
-    Serial.printf("  ➤ Antenne    : %d\n", linkStats.activeAntenna);
-    Serial.printf("  ➤ Letztes Update: %lu ms\n", linkStats.lastUpdate);
-*/    
 }
 
 void CRSF::updateDevice_Info() {
@@ -189,15 +180,6 @@ info.hardwareID             = (crfs_buffer[i+4] << 24) | (crfs_buffer[i+5] << 16
 info.firmwareID             = (crfs_buffer[i+8] << 24) | (crfs_buffer[i+9] << 16) | (crfs_buffer[i+10] << 8) | crfs_buffer[i+11];
 info.parametersTotal        = crfs_buffer[i+12];
 info.parameterVersionNumber = crfs_buffer[i+13];
-/*
-Serial.println("📦 Erweiterte Device Info:");
-Serial.printf("  ➤ Name             : %s (%d Bytes)\n", info.deviceName, nameLength);
-Serial.printf("  ➤ Serial Number    : %08X\n", info.serialNumber);
-Serial.printf("  ➤ Hardware ID      : %08X\n", info.hardwareID);
-Serial.printf("  ➤ Firmware ID      : %08X\n", info.firmwareID);
-Serial.printf("  ➤ Parameter Count  : %d\n", info.parametersTotal);
-Serial.printf("  ➤ Param Version    : %d\n", info.parameterVersionNumber);
-*/
 }
 
 void CRSF::setDeviceInfoReplyPending(bool newValue) {
@@ -220,11 +202,6 @@ void CRSF::setDeviceCommandReplyPending(bool newValue) {
     deviceCommandReplyPending = newValue;
 }
 
-void CRSF::set_crsf_channel(uint8_t ch, uint16_t value) {
-    if (ch < CRSF_MAX_CHANNELS) 
-        channels[ch] = value;
-}
-
 #if defined(ARDUINO) && defined(ESP32)   // nur ESP32 (RP2350-Auszug nutzt den Rest, seit 1.3.0)
 void CRSF::init_crsf(HardwareSerial *serialPort, uint8_t rxPin, uint8_t txPin, uint32_t baud) {
   // serialPort wird tatsaechlich verwendet (nicht hart "&Serial2"), damit
@@ -244,15 +221,6 @@ void CRSF::init_crsf(HardwareSerial *serialPort, uint8_t rxPin, uint8_t txPin, u
 }
 #endif
 
-void CRSF::print_channels() {
-    Serial.print("Channels: ");
-    for (int i = 0; i < CRSF_MAX_CHANNELS; i++) {
-        Serial.print(channels[i]);
-        Serial.print(" ");
-    }
-    Serial.println();
-}
-
 // New packet CRSF Data
 void CRSF::crsfDataReceive() {
     uint8_t TYPE = crfs_buffer[2];
@@ -261,7 +229,6 @@ void CRSF::crsfDataReceive() {
         case CRSF_FRAMETYPE_LINK_STATISTICS:
             updateLink_Statistics();
 #if DEBUG_CRSF_TYPE        
-            //Serial.println("📤 CRSF_FRAMETYPE_LINK_STATISTICS");
 #endif             
             break;
 
@@ -269,7 +236,6 @@ void CRSF::crsfDataReceive() {
             updateChannels();
             lastRcFrameMs = millis();
 #if DEBUG_CRSF_TYPE
-            //Serial.println("📤 CRSF_FRAMETYPE_RC_CHANNELS_PACKED");
 #endif             
             break;
 
@@ -290,7 +256,6 @@ void CRSF::crsfDataReceive() {
 
         case CRSF_FRAMETYPE_DEVICE_INFO:
             // DEVICE_INFO von anderen Geraeten nicht beantworten (nur PING)
-            //Serial.print("📤 CRSF_FRAMETYPE_DEVICE_INFO Destination: ");
             updateDevice_Info();
             break;  
 
@@ -448,7 +413,6 @@ void CRSF::read_packets(uint8_t debug) {
                 crcErrorsRx++;
                 // Bei laengerem Funkrauschen wuerde eine sofortige, unbedingte
                 // "CRC Error"-Ausgabe je Fehler den Hauptloop mit vielen
-                // Serial.println()-Aufrufen hintereinander blockieren. Der
                 // Zaehler crcErrorsRx existiert schon (u.a. fuer die
                 // Debug-Seite); hier nur eine gesammelte Zusammenfassung
                 // hoechstens alle 2 Sekunden.
@@ -622,68 +586,6 @@ void CRSF::route_packets() {
     if (portD_.ser) serviceQueue(portD_);
 }
 
-void CRSF::send_rc_channels_packed() {
-
-    // const uint8_t crc = crsf_crc8(&packet[2], CRSF_PACKET_SIZE-3);
-    /*
-     * Map 1000-2000 with middle at 1500 chanel values to
-     * 173-1811 with middle at 992 S.BUS protocol requires
-    */
-
-    uint8_t len = 24;  
-    uint8_t packet[64];
-    // packet[0] = UART_SYNC; //Header
-    packet[0] = CRSF_ADDRESS_CRSF_TRANSMITTER;   // sync ? OpenTX/EdgeTX sends the channels packet starting with 0xEE instead of 0xC8
-    packet[1] = len;           // len
-    packet[2] = CRSF_FRAMETYPE_RC_CHANNELS_PACKED;  // type
-    packet[3] = (uint8_t)(channels[0] & 0x07FF);
-    packet[4] = (uint8_t)((channels[0] & 0x07FF) >> 8 | (channels[1] & 0x07FF) << 3);
-    packet[5] = (uint8_t)((channels[1] & 0x07FF) >> 5 | (channels[2] & 0x07FF) << 6);
-    packet[6] = (uint8_t)((channels[2] & 0x07FF) >> 2);
-    packet[7] = (uint8_t)((channels[2] & 0x07FF) >> 10 | (channels[3] & 0x07FF) << 1);
-    packet[8] = (uint8_t)((channels[3] & 0x07FF) >> 7 | (channels[4] & 0x07FF) << 4);
-    packet[9] = (uint8_t)((channels[4] & 0x07FF) >> 4 | (channels[5] & 0x07FF) << 7);
-    packet[10] = (uint8_t)((channels[5] & 0x07FF) >> 1);
-    packet[11] = (uint8_t)((channels[5] & 0x07FF) >> 9 | (channels[6] & 0x07FF) << 2);
-    packet[12] = (uint8_t)((channels[6] & 0x07FF) >> 6 | (channels[7] & 0x07FF) << 5);
-    packet[13] = (uint8_t)((channels[7] & 0x07FF) >> 3);
-    packet[14] = (uint8_t)((channels[8] & 0x07FF));
-    packet[15] = (uint8_t)((channels[8] & 0x07FF) >> 8 | (channels[9] & 0x07FF) << 3);
-    packet[16] = (uint8_t)((channels[9] & 0x07FF) >> 5 | (channels[10] & 0x07FF) << 6);
-    packet[17] = (uint8_t)((channels[10] & 0x07FF) >> 2);
-    packet[18] = (uint8_t)((channels[10] & 0x07FF) >> 10 | (channels[11] & 0x07FF) << 1);
-    packet[19] = (uint8_t)((channels[11] & 0x07FF) >> 7 | (channels[12] & 0x07FF) << 4);
-    packet[20] = (uint8_t)((channels[12] & 0x07FF) >> 4 | (channels[13] & 0x07FF) << 7);
-    packet[21] = (uint8_t)((channels[13] & 0x07FF) >> 1);
-    packet[22] = (uint8_t)((channels[13] & 0x07FF) >> 9 | (channels[14] & 0x07FF) << 2);
-    packet[23] = (uint8_t)((channels[14] & 0x07FF) >> 6 | (channels[15] & 0x07FF) << 5);
-    packet[24] = (uint8_t)((channels[15] & 0x07FF) >> 3);
-
-    packet[25] = crc8(&packet[2], packet[1] - 1); // CRC
-
-    send_packets(packet, len + 2, 0);   //Len + 2
-    //Serial.println("📤 RC Channels Packed sent");
-}
-
-void CRSF::send_ping() {
-
-    uint8_t len = 4;
-    uint8_t packet[64];
-    packet[0] = CRSF_SYNC_byte;   // sync
-    packet[1] = len;    // len
-    packet[2] = CRSF_FRAMETYPE_DEVICE_PING;   // type
-    packet[3] = CRSF_ADDRESS_BROADCAST; 
-    packet[4] = CRSF_ADDRESS_RADIO_TRANSMITTER;
-    
-    // Frame CRC8 (Polynom 0xD5) über [type ... Command_CRC8]
-    packet[packet[1]+1] = crc8(&packet[2], packet[1] - 1);
-
-    send_packets(packet, len + 2 , 0);
-
-    //Serial.println("📤 Ping sent");
-}
- 
-
 void CRSF::send_device_info(const char* name, uint8_t parameter, uint8_t paramVersion) {
 
     deviceInfoReplyPending = false;
@@ -779,70 +681,6 @@ void CRSF::send_param_response_CRSF_UINT8(uint8_t param_id, uint8_t parent, cons
 #endif    
 }
 
-void CRSF::send_param_response_CRSF_FLOAT(uint8_t param_id, uint8_t parent, const char* name, uint32_t val, uint32_t min, uint32_t max, uint32_t default_val, uint8_t decimal_point, uint32_t step_size, const char* unit) {
-
-    deviceReadReplyPending = false;
-
-    uint8_t len_name = strlen(name) + 1; // len + null terminator
-    uint8_t len_unit = strlen(unit) + 1; // len + null terminator
-
-    uint8_t len = 29 + len_name + len_unit;
-    uint8_t packet[64];
-    packet[0] = CRSF_SYNC_byte;   // sync
-    packet[1] = len;    // len
-    packet[2] = CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY;   // type
-    packet[3] = paramReadSource;                  // Antwort an Anfragesteller
-    packet[4] = deviceAddress;  // Wir als Geraet
-    packet[5] = param_id; //config field index, parameter field 03
-    packet[6] = 0x00; // chunks remaining, 0 chunks remaining after this one
-    
-    packet[7] = parent; // Parent folder
-    packet[8] = CRSF_FLOAT; // Data type
-
-    strcpy((char*)&packet[9], name); // Name
-
-    packet[9  + len_name] = ((val >> 24) & 0xFF);   // Value 4
-	packet[10 + len_name] = ((val >> 16) & 0xFF);   // Value 3
-	packet[11 + len_name] = ((val >> 8) & 0xFF);    // Value 2
-    packet[12 + len_name] = (val & 0xFF);           // Value 1
-
-    packet[13 + len_name] = ((min >> 24) & 0xFF);   // min Value 4
-    packet[14 + len_name] = ((min >> 16) & 0xFF);   // min Value 3
-    packet[15 + len_name] = ((min >> 8) & 0xFF);    // min Value 2	
-    packet[16 + len_name] = (min & 0xFF);           // min Value 1
-
-    packet[17 + len_name] = ((max >> 24) & 0xFF);   // max Value 4
-    packet[18 + len_name] = ((max >> 16) & 0xFF);   // max Value 3
-    packet[19 + len_name] = ((max >> 8) & 0xFF);    // max Value 2	
-    packet[20 + len_name] = (max & 0xFF);           // max Value 1
-
-    packet[21 + len_name] = ((default_val >> 24) & 0xFF);   // default Value 4
-    packet[22 + len_name] = ((default_val >> 16) & 0xFF);   // default Value 3
-    packet[23 + len_name] = ((default_val >> 8) & 0xFF);    // default Value 2 	
-    packet[24 + len_name] = (default_val & 0xFF);           // default Value 1  
-
-    packet[25 + len_name] = decimal_point;   // Decimal_point
-
-    packet[26 + len_name] = ((step_size >> 24) & 0xFF);   // Step Size Value 4 
-	packet[27 + len_name] = ((step_size >> 16) & 0xFF);   // Step Size Value 3
-	packet[28 + len_name] = ((step_size >> 8) & 0xFF);    // Step Size Value 2
-    packet[29 + len_name] = (step_size & 0xFF);           // Step Size Value 1
-
-    strcpy((char*)&packet[30 + len_name], unit); // Name
-    
-    packet[packet[1]+1] = crc8(&packet[2], packet[1] - 1);
-
-    send_packets(packet, len + 2, 0);
-
-#if DEBUG_CRSF_SEND
-    Serial.print("📤 Device Parameter FLOAT sent ID: "); 
-    Serial.print(param_id);
-    Serial.print(" parent: ");
-    Serial.print(parent);
-    Serial.print(" Val: ");
-    Serial.println(val);
-#endif    
-}
 /*
 void CRSF::send_param_response_CRSF_TEXT_SELECTION(uint8_t param_id, uint8_t parent, const char* name, const char* options, uint8_t val, uint8_t min, uint8_t max) {
 
@@ -974,40 +812,6 @@ void CRSF::sendParamChunks(uint8_t param_id, const uint8_t* payload, uint16_t p)
 }
 
 
-void CRSF::send_param_response_CRSF_STRING(uint8_t param_id, uint8_t parent, const char* name, const char* value, uint8_t val, uint8_t max_length) {
-
-    deviceReadReplyPending = false;
-
-    uint8_t len_name = strlen(name) + 1; // len + null terminator
-    uint8_t len_value = strlen(value) + 1; // len + null terminator
-
-    uint8_t len = 9 + len_name + len_value;
-    uint8_t packet[64];
-    packet[0] = CRSF_SYNC_byte;   // sync
-    packet[1] = len;    // len
-    packet[2] = CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY;   // type
-    packet[3] = paramReadSource;                  // Antwort an Anfragesteller
-    packet[4] = deviceAddress;  // Wir als Geraet
-    packet[5] = param_id; //config field index, parameter field 03
-    packet[6] = 0x00; // chunks remaining, 0 chunks remaining after this one
-    
-    packet[7] = parent; // Parent folder
-    packet[8] = CRSF_STRING; // Data type
-
-    strcpy((char*)&packet[9], name); // Name
-    strcpy((char*)&packet[9 + len_name],value); //Option
-
-    packet[9 + len_name + len_value] = 0x00; // String_max_length
-    
-    packet[packet[1]+1] = crc8(&packet[2], packet[1] - 1);
-
-    send_packets(packet, len + 2, 0);
-
-#if DEBUG_CRSF_SEND
-    Serial.println("📤 Device Parameter STRING sent");
-#endif    
-}
-
 void CRSF::send_param_response_CRSF_FOLDER(uint8_t param_id, uint8_t parent, const char* name, std::initializer_list<uint8_t> children) {
     uint8_t buf[CRSF_PACKET_SIZE];
     uint8_t n = 0;
@@ -1107,76 +911,9 @@ void CRSF::send_command_MWSET(uint8_t adress, uint8_t state) {
     packet[packet[1]+1] = crc8(&packet[2], packet[1] - 1);
 
     send_packets(packet, len + 2 , 0);
+#if DEBUG_CRSF_SEND
     Serial.println("📤 Command MWSET sent");
-}
-
-void CRSF::send_command_MWSET4(uint8_t adress, uint8_t stateH, uint8_t stateL) {
-
-    uint8_t len = 10;
-    uint8_t packet[64];
-    packet[0] = CRSF_SYNC_byte;   // sync
-    packet[1] = len;    // len
-    packet[2] = CRSF_FRAMETYPE_COMMAND;   // type
-    packet[3] = CRSF_ADDRESS_FLIGHT_CONTROLLER; 
-    packet[4] = CRSF_ADDRESS_RADIO_TRANSMITTER;
-    packet[5] = 0xa1; // Commands for MultiSwitch (realm 0xa1)
-    packet[6] = 0x07; // set 8 4-state switches (2-bits for each switch → 2 bytes payload)
-
-    packet[7] = adress; // switch-address (0 …​ 255)
-    packet[8] = stateH; // state of 4 2-ary switches
-    packet[9] = stateL; // state of 4 2-ary switches 
-
-    // Command_CRC8 (Polynom 0xBA) über [Frame Type (0x32)] + [Destination] + [Origin] + [Command ID] + [Payload]
-    packet[10] = crc8_ba(&packet[2], len - 2);
-    
-    // Frame CRC8 (Polynom 0xD5) über [type ... Command_CRC8]
-    packet[packet[1]+1] = crc8(&packet[2], packet[1] - 1);
-
-    send_packets(packet, len + 2 , 0);
-
-    //Serial.println("📤 Command MWSET4 sent");
-    //Serial.println(adress);
-    //Serial.println(stateH);
-    //Serial.println(stateL);
-    //Serial.println("---");
-}
-
-void CRSF::send_command_MWSET4M(uint8_t adress_1, uint8_t stateH_1, uint8_t stateL_1, uint8_t adress_2, uint8_t stateH_2, uint8_t stateL_2) {
-
-    uint8_t len = 14;
-    uint8_t packet[64];
-    packet[0] = CRSF_SYNC_byte;   // sync
-    packet[1] = len;    // len
-    packet[2] = CRSF_FRAMETYPE_COMMAND;   // type
-    packet[3] = CRSF_ADDRESS_FLIGHT_CONTROLLER; 
-    packet[4] = CRSF_ADDRESS_RADIO_TRANSMITTER;
-    packet[5] = 0xa1; // Commands for MultiSwitch (realm 0xa1)
-    packet[6] = 0x09; // set 8 4-state switches (2-bits for each switch → 2 bytes payload)
-
-    packet[7] = 2; // number of following 3-byte sequences
-    packet[8] = adress_2; // switch-address (0 …​ 255)
-    packet[9] = stateH_2; // state of 4 2-ary switches
-    packet[10] = stateL_2; // state of 4 2-ary switches
-    packet[11] = adress_1; // switch-address (0 …​ 255)
-    packet[12] = stateH_1; // state of 4 2-ary switches
-    packet[13] = stateL_1; // state of 4 2-ary switches    
-
-    // Command_CRC8 (Polynom 0xBA) über [Frame Type (0x32)] + [Destination] + [Origin] + [Command ID] + [Payload]
-    packet[14] = crc8_ba(&packet[2], len - 2);
-    
-    // Frame CRC8 (Polynom 0xD5) über [type ... Command_CRC8]
-    packet[packet[1]+1] = crc8(&packet[2], packet[1] - 1);
-
-    send_packets(packet, len + 2 , 0);
-
-    //Serial.println("📤 Command MWSET4M sent");
-    //Serial.println(adress_1);
-    //Serial.println(stateH_1);
-    //Serial.println(stateL_1);
-    //Serial.println("---");
-    //Serial.println(adress_2);
-    //Serial.println(stateH_2);
-    //Serial.println(stateL_2);
+#endif
 }
 
 void CRSF::send_command_MWPROP(uint8_t adress, uint8_t channel, uint8_t duty ) {
@@ -1202,50 +939,6 @@ void CRSF::send_command_MWPROP(uint8_t adress, uint8_t channel, uint8_t duty ) {
     packet[packet[1]+1] = crc8(&packet[2], packet[1] - 1);
 
     send_packets(packet, len + 2 , 0);
-    //Serial.println("📤 Command MWPROP sent");
-    //Serial.println(adress);
-    //Serial.println(channel);
-    //Serial.println(duty);
-}
-
-void CRSF::send_param(uint8_t parameter_number, uint8_t data) {
-
-    uint8_t len = 6;
-    uint8_t packet[64];
-    packet[0] = CRSF_ADDRESS_CRSF_TRANSMITTER;   // sync ? OpenTX/EdgeTX sends the channels packet starting with 0xEE instead of 0xC8
-    packet[1] = len;    // len
-    packet[2] = CRSF_FRAMETYPE_PARAMETER_WRITE;
-    packet[3] = CRSF_ADDRESS_CRSF_TRANSMITTER;
-    packet[4] = CRSF_ADDRESS_RADIO_TRANSMITTER;
-    packet[5] = parameter_number;
-    packet[6] = data;
-    packet[packet[1]+1] = crc8(&packet[2], packet[1] - 1);
-
-    send_packets(packet, len + 2 , 0);
-
-#if DEBUG_CRSF_SEND
-    Serial.println("📤 Paramenter sent");
-#endif     
-}
-
-void CRSF::read_param(uint8_t parameter_number, uint8_t parameter_chunk_number){
-
-    uint8_t len = 6;
-    uint8_t packet[64];
-    packet[0] = CRSF_ADDRESS_CRSF_TRANSMITTER;   // sync ? OpenTX/EdgeTX sends the channels packet starting with 0xEE instead of 0xC8
-    packet[1] = len;    // len
-    packet[2] = CRSF_FRAMETYPE_PARAMETER_READ;
-    packet[3] = CRSF_ADDRESS_CRSF_TRANSMITTER;
-    packet[4] = CRSF_ADDRESS_RADIO_TRANSMITTER;
-    packet[5] = parameter_number;
-    packet[6] = parameter_chunk_number;
-    packet[packet[1]+1] = crc8(&packet[2], packet[1] - 1);
-
-    send_packets(packet, len + 2 , 0);
-
-#if DEBUG_CRSF_SEND
-    Serial.println("📤 Paramenter read");
-#endif     
 }
 
 //******************Telemetry
@@ -1472,27 +1165,4 @@ void CRSF::send_tele_Voltages(uint8_t Voltage_source_id, std::initializer_list<i
 #if DEBUG_CRSF_TELE
     Serial.println("📤 Telemetry VOLTAGES sent");
 #endif
-}
-
-void CRSF::send_tele_Attitude(int16_t pitch, int16_t roll, int16_t yaw) {
-
-    uint8_t len = 8;
-    uint8_t packet[64];
-    packet[0] = CRSF_SYNC_byte;   // sync
-    packet[1] = len;    // len
-    packet[2] = CRSF_FRAMETYPE_ATTITUDE;   // type
-    packet[3] = ((pitch >> 8) & 0xFF);            // pitch   big endian 
-    packet[4] = (pitch & 0xFF);                   // pitch   big endian
-    packet[5] = ((roll >> 8) & 0xFF);             // roll   big endian 
-    packet[6] = (roll & 0xFF);                    // roll   big endian
-    packet[7] = ((yaw >> 8) & 0xFF);              // yaw   big endian 
-    packet[8] = (yaw & 0xFF);                     // yaw   big endian    
-
-    packet[packet[1]+1] = crc8(&packet[2], packet[1] - 1);
-
-    send_packets(packet, len + 2 , 0);
-
-#if DEBUG_CRSF_TELE
-    Serial.println("📤 Command send_tele_Attitude");
-#endif  
 }

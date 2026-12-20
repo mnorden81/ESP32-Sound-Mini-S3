@@ -2,7 +2,7 @@
 #ifdef ARDUINO
 #include "uart_ports.h"
 #include "CRSF_ESP32/crsf_esp32.h"
-#include "sport_lipo.h"
+#include "sport_bus.h"
 #include "gps_speed.h"
 #include "leak_sensor.h"
 
