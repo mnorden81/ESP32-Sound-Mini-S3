@@ -54,7 +54,7 @@ void funkConfigSave(Preferences& p, const FunkConfig& c) {
 }
 
 // ── Paketformat (gleich wie Funk-Bruecke v0.1.9, Version 1) ─────────────
-enum : uint8_t { PKT_DATA = 1, PKT_PING = 2, PKT_PONG = 3 };
+enum : uint8_t { PKT_DATA = 1, PKT_PING = 2, PKT_PONG = 3, PKT_BUNDLE = 4 };   // 4 seit 1.10.0
 struct __attribute__((packed)) PktHdr {
     uint8_t  magic0, magic1;   // 'P','F'
     uint8_t  version;          // 1
@@ -63,8 +63,10 @@ struct __attribute__((packed)) PktHdr {
     uint16_t seq;              // fortlaufend je Sender (nur DATA)
 };
 // Bruecke v0.1.9 sendet tUs + name (20 Byte) und liest nur diese; Rolle
-// und CRSF-Adresse haengen hinten dran (RC_Common 1.5.0)
-struct __attribute__((packed)) PingBody { uint32_t tUs; char name[16]; uint8_t role; uint8_t crsfAddr; };
+// und CRSF-Adresse haengen hinten dran (RC_Common 1.5.0), caps seit 1.10.0.
+// Aeltere Gegenstellen lesen nur ihren Teil und ignorieren den Rest.
+struct __attribute__((packed)) PingBody { uint32_t tUs; char name[16]; uint8_t role; uint8_t crsfAddr; uint8_t caps; };
+static constexpr int PING_OLD_LEN = 22;   // PingBody ohne caps (1.5.0 bis 1.9.x)
 struct __attribute__((packed)) PongBody { uint8_t to[6]; uint32_t tUs; };
 
 static const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
@@ -73,7 +75,9 @@ static constexpr uint32_t GAP_MS       = 200;    // Aussetzer
 static constexpr uint32_t ALIVE_MS     = 500;    // "verbunden"
 static constexpr uint32_t REACH_MS     = 1000;   // noch Daten hinschicken
 static constexpr int      RXQ_LEN      = 16;
-static constexpr int      RXQ_DATA     = 96;     // Kopf 7 + Ping 22 / CRSF 64
+static constexpr int      RXQ_DATA     = 7 + FUNK_BUNDLE_MAX;   // Kopf 7 + Buendel (1.10.0)
+static constexpr uint32_t ACK_WAIT_MS  = 200;    // Selbstheilung: Quittung ausgeblieben
+static constexpr uint16_t ERR_RUN_MAX  = 50;     //   bzw. so oft hintereinander Sendefehler
 
 struct FunkRxItem { uint8_t mac[6]; int8_t rssi; uint8_t len; uint8_t data[RXQ_DATA]; };
 
@@ -116,7 +120,53 @@ void FunkLink::onRecvRaw(const uint8_t* mac, const uint8_t* data, int len, int8_
 }
 
 void FunkLink::onSentRaw(bool ok, bool unicast) {
+    cbCount_++;
+    lastCbMs_ = millis();
     if (!ok && unicast) noAck_++;
+}
+
+// Jedes Senden laeuft hier durch: zaehlt fuer die Selbstheilung mit
+bool FunkLink::espSend(const uint8_t* mac, const uint8_t* data, size_t len) {
+    if (esp_now_send(mac, data, len) == ESP_OK) {
+        if ((int32_t)(submitCount_ - cbCount_) <= 0) waitSinceMs_ = millis();   // erste offene Quittung
+        submitCount_++;
+        errRun_ = 0;
+        return true;
+    }
+    if (errRun_ < 0xFFFF) errRun_++;
+    return false;
+}
+
+// ESP-NOW starten bzw. nach einem Neustart wieder einrichten
+void FunkLink::radioStart() {
+    esp_wifi_set_channel(cfg_.ch, WIFI_SECOND_CHAN_NONE);
+    esp_wifi_set_max_tx_power(cfg_.pwr * 4);   // Einheit 0,25 dBm
+    esp_now_register_recv_cb(onRecvCb);
+    esp_now_register_send_cb(onSentCb);
+    esp_now_peer_info_t pi = {};
+    memcpy(pi.peer_addr, BCAST, 6);
+    pi.channel = cfg_.ch;
+    pi.ifidx   = WIFI_IF_STA;
+    pi.encrypt = false;
+    esp_now_add_peer(&pi);
+}
+
+// 1.10.0 Selbstheilung: Funktreiber haengt -> ESP-NOW neu starten
+void FunkLink::radioRestart(const char* why) {
+    restarts_++;
+    Serial.printf("Funk: Neustart ESP-NOW (%s), %lu. Mal\n", why, (unsigned long)restarts_);
+    esp_now_deinit();
+    if (esp_now_init() != ESP_OK) Serial.println("Funk: ESP-NOW Neustart fehlgeschlagen");
+    radioStart();
+    for (auto& p : peers_) {
+        p.espAdded = false;
+        if (p.used) peerRegister(p);
+    }
+    bundle_.clear();
+    submitCount_ = 0;
+    cbCount_ = 0;
+    errRun_ = 0;
+    waitSinceMs_ = lastCbMs_ = millis();
 }
 
 void FunkLink::setName(const char* name) {
@@ -137,21 +187,12 @@ bool FunkLink::begin(uint8_t role, const FunkConfig& cfg, const char* name, uint
     wifi_mode_t m = WiFi.getMode();
     if (!(m & WIFI_MODE_STA)) WiFi.mode((wifi_mode_t)(m | WIFI_MODE_STA));
     WiFi.setSleep(false);              // kein Stromsparen = kurze Laufzeit
-    esp_wifi_set_channel(cfg_.ch, WIFI_SECOND_CHAN_NONE);
-    esp_wifi_set_max_tx_power(cfg_.pwr * 4);   // Einheit 0,25 dBm
     if (esp_wifi_get_mac(WIFI_IF_STA, myMac_) != ESP_OK ||
         !(myMac_[0] | myMac_[1] | myMac_[2] | myMac_[3] | myMac_[4] | myMac_[5]))
         esp_read_mac(myMac_, ESP_MAC_WIFI_STA);
     if (esp_now_init() != ESP_OK) { Serial.println("Funk: ESP-NOW Start fehlgeschlagen"); return false; }
     s_funk = this;
-    esp_now_register_recv_cb(onRecvCb);
-    esp_now_register_send_cb(onSentCb);
-    esp_now_peer_info_t pi = {};
-    memcpy(pi.peer_addr, BCAST, 6);
-    pi.channel = cfg_.ch;
-    pi.ifidx   = WIFI_IF_STA;
-    pi.encrypt = false;
-    esp_now_add_peer(&pi);
+    radioStart();
     role_ = role;
     startMs_ = lastSecMs_ = millis();
     Serial.printf("Funk: %s, Kennung %u, Kanal %u, %u dBm, MAC %02X:%02X:%02X:%02X:%02X:%02X\n",
@@ -259,26 +300,70 @@ int8_t FunkLink::worstRssi() const {
 void FunkLink::sendFrame(const uint8_t* f, uint8_t n) {
     if (!active() || n < 4 || n > 64) return;
     uint32_t now = millis();
+    if (role_ == FUNK_ZENTRALE) elrs_.onFrame(f, n, now);  // 0x14 vom Empfaenger
     if (role_ == FUNK_TEILNEHMER && !cfg_.back) { backDrop_++; return; }   // nur empfangen
     if (f[2] == 0x16) {                                     // RC-Kanaele
         if (role_ == FUNK_ZENTRALE && cfg_.rateMs && now - lastRcSentMs_ < cfg_.rateMs) { rateDrop_++; return; }
         lastRcSentMs_ = now;
         cnt_.rcOut++;
     }
-    uint8_t pkt[sizeof(PktHdr) + 64];
-    PktHdr* h = (PktHdr*)pkt;
-    h->magic0 = 'P'; h->magic1 = 'F'; h->version = 1;
-    h->group = cfg_.id; h->type = PKT_DATA; h->seq = txSeq_++;
-    memcpy(pkt + sizeof(PktHdr), f, n);
     cnt_.framesOut++;
-    bool any = false;
+    bool any = false, anyBundle = false;
+    uint8_t pkt[sizeof(PktHdr) + 64];
+    bool built = false;
     for (auto& p : peers_) {
         if (!reachable(p, now)) continue;
         any = true;
-        if (esp_now_send(p.mac, pkt, sizeof(PktHdr) + n) == ESP_OK) cnt_.sent++;
+        if (p.caps & FUNK_CAP_BUNDLE) { anyBundle = true; continue; }   // kommt ins Buendel
+        if (!built) {                       // aeltere Gegenstelle: ein Paket je Frame
+            PktHdr* h = (PktHdr*)pkt;
+            h->magic0 = 'P'; h->magic1 = 'F'; h->version = 1;
+            h->group = cfg_.id; h->type = PKT_DATA; h->seq = txSeq_++;
+            memcpy(pkt + sizeof(PktHdr), f, n);
+            built = true;
+        }
+        if (espSend(p.mac, pkt, sizeof(PktHdr) + n)) cnt_.sent++;
         else sendErr_++;
     }
-    if (!any) noPeer_++;
+    if (!any) { noPeer_++; return; }
+    if (anyBundle) {
+        if (!bundle_.fits(n)) flushBundle();
+        bundle_.add(f, n, now);
+        if (bundle_.due(now)) flushBundle();
+    }
+}
+
+// 1.10.0: Buendel an alle Gegenstellen, die es koennen
+void FunkLink::flushBundle() {
+    if (bundle_.empty()) { bundle_.clear(); return; }
+    uint32_t now = millis();
+    uint8_t pkt[sizeof(PktHdr) + FUNK_BUNDLE_MAX];
+    PktHdr* h = (PktHdr*)pkt;
+    h->magic0 = 'P'; h->magic1 = 'F'; h->version = 1;
+    h->group = cfg_.id; h->type = PKT_BUNDLE; h->seq = txSeqB_++;
+    bundle_.buf[0] = (role_ == FUNK_ZENTRALE) ? elrs_.flags(now) : 0;
+    memcpy(pkt + sizeof(PktHdr), bundle_.buf, bundle_.len);
+    size_t len = sizeof(PktHdr) + bundle_.len;
+    bundle_.clear();
+    bundlesOut_++;
+    for (auto& p : peers_) {
+        if (!reachable(p, now) || !(p.caps & FUNK_CAP_BUNDLE)) continue;
+        if (espSend(p.mac, pkt, len)) cnt_.sent++;
+        else sendErr_++;
+    }
+}
+
+uint8_t FunkLink::elrsLink() const {
+    uint32_t now = millis();
+    if (role_ == FUNK_ZENTRALE) return funkElrsCode(elrs_.flags(now));
+    uint8_t code = 0;
+    for (auto& p : peers_) {
+        if (!isPartner(p) || !p.elrsMs || now - p.elrsMs > FUNK_ELRS_HOLD_MS) continue;
+        uint8_t c = funkElrsCode(p.elrsFlags);
+        if (c == 2) return 2;
+        if (c == 1) code = 1;
+    }
+    return code;
 }
 
 void FunkLink::sendPing() {
@@ -292,7 +377,8 @@ void FunkLink::sendPing() {
     strncpy(pb->name, name_, sizeof(pb->name));
     pb->role = role_;
     pb->crsfAddr = crsfAddr_;
-    esp_now_send(BCAST, pkt, sizeof(pkt));   // Rundruf: so finden sich neue Teile
+    pb->caps = FUNK_CAP_BUNDLE;
+    espSend(BCAST, pkt, sizeof(pkt));        // Rundruf: so finden sich neue Teile
 }
 
 // CRSF-Seite schreibt ganze Frames (send_packets, Router); Bytes werden zu
@@ -330,6 +416,39 @@ int FunkLink::read() {
     return b;
 }
 
+// Paketnummer pruefen und Statistik fuehren; false = doppelt
+bool FunkLink::seqStep(Peer& p, uint16_t seq, bool bundle, uint32_t now) {
+    bool&     have = bundle ? p.haveSeqB : p.haveSeq;
+    uint16_t& last = bundle ? p.lastSeqB : p.lastSeq;
+    if (have) {
+        uint16_t d = (uint16_t)(seq - last);
+        if (d == 0) return false;                // doppelt
+        if (d > 1000) d = 1;                     // Gegenstelle neu gestartet
+        if (d > 1) p.lost += d - 1;
+        uint32_t gap = now - p.lastMs;
+        if (gap > GAP_MS) p.dropouts++;
+        if (gap > p.maxGapMs) p.maxGapMs = gap;
+    }
+    have = true; last = seq; p.lastMs = now;
+    p.rx++; p.rxSec++;
+    lastPartnerMs_ = now;
+    return true;
+}
+
+// Ein Frame aus dem Funk an die CRSF-Seite geben
+void FunkLink::deliver(const uint8_t* f, uint8_t n, bool backlog) {
+    if (crc8d5(f + 2, f[1] - 1) != f[n - 1]) { crcErr_++; return; }
+    if (f[2] == 0x16) {
+        if (backlog) { stale_++; return; }       // veraltet, neuere kommen
+        // 1.10.0: Zentrale meldet "ELRS-Link weg" -> keine Kanaele mehr,
+        // das Modul geht in seinen Failsafe wie beim Empfaenger selbst
+        if (role_ == FUNK_TEILNEHMER && elrsLink() == 2) { elrsDrop_++; return; }
+    }
+    ringPut(f, n);
+    cnt_.framesIn++;
+    if (f[2] == 0x16) cnt_.rcIn++;
+}
+
 void FunkLink::handle(const uint8_t* mac, const uint8_t* data, int len, int8_t rssi) {
     const PktHdr* h = (const PktHdr*)data;
     const uint8_t* body = data + sizeof(PktHdr);
@@ -345,26 +464,20 @@ void FunkLink::handle(const uint8_t* mac, const uint8_t* data, int len, int8_t r
     switch (h->type) {
     case PKT_DATA: {
         if (!isPartner(*p)) break;   // z. B. Teilnehmer untereinander
-        if (p->haveSeq) {
-            uint16_t d = (uint16_t)(h->seq - p->lastSeq);
-            if (d == 0) break;                   // doppelt
-            if (d > 1000) d = 1;                 // Gegenstelle neu gestartet
-            if (d > 1) p->lost += d - 1;
-            uint32_t gap = now - p->lastMs;
-            if (gap > GAP_MS) p->dropouts++;
-            if (gap > p->maxGapMs) p->maxGapMs = gap;
-        }
-        p->haveSeq = true; p->lastSeq = h->seq; p->lastMs = now;
-        p->rx++; p->rxSec++;
-        lastPartnerMs_ = now;
+        if (!seqStep(*p, h->seq, false, now)) break;
         if (blen < 4 || blen > 64 || body[1] + 2 != blen) break;
-        if (crc8d5(body + 2, body[1] - 1) != body[blen - 1]) { crcErr_++; break; }
         // Rueckstau: liegen neuere Pakete in der Warteschlange, ist dieses
         // Kanal-Frame veraltet (sonst laeuft eine Verzoegerung auf)
-        if (body[2] == 0x16 && uxQueueMessagesWaiting((QueueHandle_t)rxQueue_) > 2) { stale_++; break; }
-        ringPut(body, (uint8_t)blen);
-        cnt_.framesIn++;
-        if (body[2] == 0x16) cnt_.rcIn++;
+        deliver(body, (uint8_t)blen, uxQueueMessagesWaiting((QueueHandle_t)rxQueue_) > 2);
+        break;
+    }
+    case PKT_BUNDLE: {   // 1.10.0
+        if (!isPartner(*p) || blen < 1) break;
+        if (!seqStep(*p, h->seq, true, now)) break;
+        bundlesIn_++;
+        if (p->role != FUNK_TEILNEHMER) { p->elrsFlags = body[0]; p->elrsMs = now; }
+        bool backlog = uxQueueMessagesWaiting((QueueHandle_t)rxQueue_) > 2;
+        if (funkBundleEach(body, blen, [&](const uint8_t* f, uint8_t n) { deliver(f, n, backlog); }) < 0) crcErr_++;
         break;
     }
     case PKT_PING: {
@@ -373,7 +486,7 @@ void FunkLink::handle(const uint8_t* mac, const uint8_t* data, int len, int8_t r
             memcpy(p->name, body + 4, 16);
             p->name[16] = 0;
         }
-        if (blen >= (int)sizeof(PingBody)) {
+        if (blen >= PING_OLD_LEN) {
             const PingBody* pb = (const PingBody*)body;
             p->role = (pb->role >= FUNK_ZENTRALE && pb->role <= FUNK_BRUECKE) ? pb->role : FUNK_BRUECKE;
             p->crsfAddr = pb->crsfAddr;
@@ -381,6 +494,7 @@ void FunkLink::handle(const uint8_t* mac, const uint8_t* data, int len, int8_t r
             p->role = FUNK_BRUECKE;   // Funk-Bruecke v0.1.x
             p->crsfAddr = 0;
         }
+        p->caps = (blen >= (int)sizeof(PingBody)) ? ((const PingBody*)body)->caps : 0;
         p->pinged = true;
         // Antwort fuer die Laufzeitmessung der Bruecke
         uint8_t pkt[sizeof(PktHdr) + sizeof(PongBody)];
@@ -390,7 +504,7 @@ void FunkLink::handle(const uint8_t* mac, const uint8_t* data, int len, int8_t r
         PongBody* pb = (PongBody*)(pkt + sizeof(PktHdr));
         memcpy(pb->to, mac, 6);
         memcpy(&pb->tUs, body, 4);
-        if (p->espAdded) esp_now_send(mac, pkt, sizeof(pkt));
+        if (p->espAdded) espSend(mac, pkt, sizeof(pkt));
         break;
     }
     default:
@@ -424,8 +538,15 @@ void FunkLink::loop() {
     while (budget-- > 0 && xQueueReceive((QueueHandle_t)rxQueue_, &it, 0) == pdTRUE)
         handle(it.mac, it.data, it.len, it.rssi);
     uint32_t now = millis();
+    if (bundle_.due(now)) flushBundle();
     if (now - lastPingMs_ >= PING_MS) { lastPingMs_ = now; sendPing(); }
     if (now - lastSecMs_ >= 1000) { lastSecMs_ += 1000; everySecond(); }
+    // 1.10.0 Selbstheilung
+    // Quittungen offen und seit ACK_WAIT_MS keine einzige mehr gekommen
+    now = millis();
+    if ((int32_t)(submitCount_ - cbCount_) > 0 && now - waitSinceMs_ >= ACK_WAIT_MS &&
+        (int32_t)(now - lastCbMs_) >= (int32_t)ACK_WAIT_MS) radioRestart("keine Quittung");
+    else if (errRun_ >= ERR_RUN_MAX) radioRestart("Sendefehler");
 }
 
 void FunkLink::resetStats() {
@@ -436,6 +557,7 @@ void FunkLink::resetStats() {
     noAck_ = qFull_ = 0;
     sendErr_ = crcErr_ = stale_ = rateDrop_ = 0;
     wrBytes_ = wrResync_ = backDrop_ = noPeer_ = 0;
+    bundlesOut_ = bundlesIn_ = elrsDrop_ = 0;
     cnt_.sent = cntSec_.sent = 0;
 }
 
@@ -475,7 +597,8 @@ String FunkLink::summaryJson() const {
     j += ",\"loss\":" + String(worstLoss(), 1);
     j += ",\"rssi\":" + String(worstRssi());
     j += ",\"conflict\":" + String(conflict() ? "true" : "false");
-    j += ",\"dup_addr\":" + String(dupAddr() ? "true" : "false") + "}";
+    j += ",\"dup_addr\":" + String(dupAddr() ? "true" : "false");
+    j += ",\"elrs\":" + String(elrsLink()) + "}";
     return j;
 }
 
@@ -499,6 +622,10 @@ String FunkLink::statusJson() const {
     j += ",\"sent\":" + String(cntLast_.sent) + ",\"noack\":" + String(noAck_);
     j += ",\"qfull\":" + String(qFull_) + ",\"senderr\":" + String(sendErr_);
     j += ",\"crc\":" + String(crcErr_) + ",\"stale\":" + String(stale_) + ",\"rate_drop\":" + String(rateDrop_) + "}";
+    // 1.10.0: ELRS-Link (0 unbekannt, 1 steht, 2 weg), Buendel, Neustarts
+    j += ",\"elrs\":" + String(elrsLink()) + ",\"restarts\":" + String(restarts_);
+    j += ",\"bundles_out\":" + String(bundlesOut_) + ",\"bundles_in\":" + String(bundlesIn_);
+    j += ",\"elrs_drop\":" + String(elrsDrop_);
     // 1.5.1: Gesamtzaehler seit Start bzw. Zuruecksetzen
     j += ",\"total\":{\"frames_out\":" + String(cnt_.framesOut) + ",\"frames_in\":" + String(cnt_.framesIn);
     j += ",\"sent\":" + String(cnt_.sent) + ",\"wr_bytes\":" + String(wrBytes_) + ",\"wr_resync\":" + String(wrResync_);
@@ -517,6 +644,7 @@ String FunkLink::statusJson() const {
         j += ",\"pps\":" + String(p.rxSecLast) + ",\"loss\":" + String(peerLoss(p), 1);
         j += ",\"rssi\":" + String(p.rssi) + ",\"alive\":" + String(alive ? "true" : "false");
         j += ",\"drops\":" + String(p.dropouts) + ",\"gap\":" + String(p.maxGapMs);
+        j += ",\"bundle\":" + String((p.caps & FUNK_CAP_BUNDLE) ? "true" : "false");
         j += ",\"up\":\"" + (alive ? upText(now - p.sinceMs) : String("weg")) + "\"}";
     }
     j += "]}";

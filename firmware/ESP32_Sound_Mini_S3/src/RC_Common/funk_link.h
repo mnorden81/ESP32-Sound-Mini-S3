@@ -18,6 +18,19 @@
 // Das Paketformat ist dasselbe wie bei der Funk-Bruecke (Version 1), eine
 // Bruecke kann also auf einer der beiden Seiten stehen.
 //
+// Seit 1.10.0 (Ideen aus Wilhelm Meiers ESP-NOW-Protokoll v5):
+//   - Buendel: Gegenstellen, die es im Ping melden (FUNK_CAP_BUNDLE),
+//     bekommen mehrere CRSF-Frames in einem Funkpaket (PKT_BUNDLE). Ein
+//     Kanal-Frame schickt das Buendel sofort los, sonst spaetestens nach
+//     FUNK_BUNDLE_WAIT_MS. Aeltere Gegenstellen bekommen weiter ein Paket
+//     je Frame (PKT_DATA).
+//   - ELRS-Link-Status: Die Zentrale merkt sich die Link-Statistik (0x14)
+//     vom Empfaenger und schickt in jedem Buendel mit, ob der ELRS-Link
+//     steht. Meldet sie "Link weg", gibt ein Teilnehmer keine Kanal-Frames
+//     mehr aus, das Modul geht sofort in seinen Failsafe.
+//   - Selbstheilung: Bleibt die Sende-Quittung des Funkchips aus oder
+//     schlaegt das Senden dauernd fehl, startet ESP-NOW neu.
+//
 // Failsafe: kommt nichts mehr aus dem Funk, liefert der Teilnehmer keine
 // CRSF-Frames mehr. Das Modul geht dann in seinen eigenen Failsafe wie bei
 // abgezogenem Kabel.
@@ -60,6 +73,8 @@ uint8_t funkRateIndex(uint8_t ms);
 void    funkConfigClamp(FunkConfig& c);
 const char* funkRoleName(uint8_t role);
 
+#include "funk_bundle.h"   // 1.10.0: Buendel und ELRS-Link-Status
+
 #if defined(ARDUINO) && defined(ESP32)
 #include <Arduino.h>
 #include <Preferences.h>
@@ -92,6 +107,10 @@ public:
     bool connected() const;      // Gegenstelle in den letzten 500 ms gehoert
     bool conflict()  const;      // Zentrale hoert eine zweite Zentrale
     bool dupAddr()   const;      // Gegenstelle mit derselben CRSF-Adresse
+    // 1.10.0: ELRS-Link laut Zentrale (Teilnehmer) bzw. am Kabel (Zentrale):
+    // 0 = unbekannt, 1 = steht, 2 = weg
+    uint8_t elrsLink() const;
+    uint32_t restarts() const { return restarts_; }
     uint8_t partnerCount() const;
     float   worstLoss() const;   // Verlust in %, schlechteste Gegenstelle
     int8_t  worstRssi() const;
@@ -124,6 +143,11 @@ public:
         uint16_t lastSeq;
         uint32_t lastMs, lastAnyMs, sinceMs;
         uint32_t rx, lost, rxSec, rxSecLast, dropouts, maxGapMs;
+        uint8_t  caps;          // 1.10.0: FUNK_CAP_* aus dem Ping
+        bool     haveSeqB;      // eigene Paketnummer fuer Buendel
+        uint16_t lastSeqB;
+        uint8_t  elrsFlags;     // letzte Buendel-Flags der Gegenstelle
+        uint32_t elrsMs;
     };
 
     // intern (Callback aus dem WLAN-Task)
@@ -135,6 +159,12 @@ private:
     void handle(const uint8_t* mac, const uint8_t* data, int len, int8_t rssi);
     void sendPing();
     void sendFrame(const uint8_t* f, uint8_t n);
+    void flushBundle();
+    bool seqStep(Peer& p, uint16_t seq, bool bundle, uint32_t now);
+    void deliver(const uint8_t* f, uint8_t n, bool dropRc);
+    bool espSend(const uint8_t* mac, const uint8_t* data, size_t len);
+    void radioStart();
+    void radioRestart(const char* why);
     bool isPartner(const Peer& p) const;
     bool reachable(const Peer& p, uint32_t now) const;
     Peer* findPeer(const uint8_t* mac, bool create);
@@ -162,6 +192,14 @@ private:
     uint16_t   rHead_ = 0, rCount_ = 0;
     uint8_t    tx_[64];
     uint8_t    txPos_ = 0;
+    // 1.10.0: Buendel, ELRS-Status, Selbstheilung
+    FunkBundle    bundle_;
+    FunkElrsState elrs_;
+    uint16_t   txSeqB_ = 0;
+    uint32_t   bundlesOut_ = 0, bundlesIn_ = 0, elrsDrop_ = 0;
+    volatile uint32_t cbCount_ = 0, lastCbMs_ = 0;
+    uint32_t   submitCount_ = 0, waitSinceMs_ = 0, restarts_ = 0;
+    uint16_t   errRun_ = 0;
 };
 #endif
 
