@@ -264,6 +264,8 @@ Auf den Fotos (Stand v0.13) liegt Port A noch an IO5/IO6 (grün IO5, orange IO6)
 | Port C RX / TX (ab v0.14) | 5 / 6 |
 | Status-LED (WS2812 auf dem S3-Zero) | 21 |
 
+**Anleitung S.Port-Kabel (LiPo-Sensor FLVSS):** Pinbild, Kabel mit Diode 1N4148 und 10 kΩ nach GND, Einstellung in Lua und WebUI: [Anleitung öffnen](https://raw.githack.com/mnorden81/ESP32-Sound-Mini-S3/main/docs/sport-kabel.html) (Datei [`docs/sport-kabel.html`](docs/sport-kabel.html)).
+
 ### ESP32-C3 Pro Mini
 
 Der MAX98357A wird **umgedreht** (Bauteilseite zum ESP) direkt auf die Versorgungsreihe gelötet. Header von hinten gesehen, USB oben: links 5V, GND, 3V3, IO4, IO3, IO2, IO1, IO0, rechts IO5, IO6, IO7, IO8, IO9, IO10, IO20, IO21. IO0 bleibt frei.
