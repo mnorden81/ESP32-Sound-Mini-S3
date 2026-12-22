@@ -12,6 +12,7 @@
 #include "src/RC_Common/CRSF_ESP32/crsf_esp32.h"
 #include "src/RC_Common/uart_roles.h"
 #include "src/RC_Common/web_common.h"   // OTA-Update, /rc_common.js (RC_Common)
+#include "src/RC_Common/wifi_ap.h"   // RC_Common 1.10.2: DHCP ohne Router, Seite mit Zeitlimit
 #include "src/RC_Common/config_backup.h"   // v0.04: Einstellungs-Backups im Flash
 #include "sound_store.h"     // Sound-Speicher (Flash)
 #include "wav_check.h"       // v0.17: WAV-Kopf beim Hochladen pruefen
@@ -150,6 +151,7 @@ void WebServerManager::enableAP() {
   if (!apIP.fromString(config.WiFi_IP)) apIP.fromString("192.168.1.1");
   gw = apIP;
   WiFi.softAPConfig(apIP, gw, subnet);
+  rcApDhcpOhneRouter();   // RC_Common 1.10.2: Windows trennt sonst nach einigen Minuten
   server.begin();
   apActive = true;
   Serial.print("AP gestartet, IP: ");
@@ -1157,9 +1159,8 @@ void WebServerManager::handleRequest() {
   // Schreibvorgang laeuft debounced in loop().
   if (uri == "/save") { markDirty(); sendOk(server); return; }
 
-  // HTML direkt aus Flash senden – 0 Bytes RAM, sofortiger TTFB
-  server.sendHeader("Content-Encoding", "gzip");
-  server.send_P(200, "text/html", (const char*)RCSOUND_HTML_GZ, RCSOUND_HTML_GZ_LEN);
+  // HTML direkt aus Flash, mit 3 s Zeitlimit (RC_Common 1.10.2 wifi_ap.h)
+  rcSendPage(server, "text/html", RCSOUND_HTML_GZ, RCSOUND_HTML_GZ_LEN, true);
 }
 
 // ── HTML-Seitenaufbau ────────────────────────────────────────────────────
