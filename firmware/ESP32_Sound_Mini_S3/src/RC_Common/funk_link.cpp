@@ -338,11 +338,11 @@ static float peerLoss(const FunkLink::Peer& p) {
     return tot ? 100.0f * p.lost / tot : 0.0f;
 }
 
-// 1.11.0 FUNK_WM: Verlust aus den Abfragen je Sekunde (Soll 100)
-static float wmLossOf(uint32_t cps) { return cps >= 100 ? 0.0f : (float)(100 - cps); }
+// 1.11.0 FUNK_WM: Verlust aus den Folgenummern der Abfragen (WmSlave::notePoll),
+// je Sekunde neu. Der Master fragt nicht genau 100-mal pro Sekunde ab.
 
 float FunkLink::worstLoss() const {
-    if (role_ == FUNK_WM) return connected() ? wmLossOf(wmCycLast_) : 0.0f;
+    if (role_ == FUNK_WM) return connected() ? wmLossLast_ : 0.0f;
     float w = 0;
     uint32_t now = millis();
     for (auto& p : peers_) if (isPartner(p) && now - p.lastAnyMs <= ALIVE_MS && peerLoss(p) > w) w = peerLoss(p);
@@ -942,6 +942,10 @@ void FunkLink::wmLoop() {
         lastSecMs_ += 1000;
         everySecond();
         wmCycLast_ = wmCycSec_; wmCycSec_ = 0;
+        uint32_t pl = wm_.polls, mi = wm_.pollsMissed;   // 32 bit: atomar gelesen
+        uint32_t dp = pl - wmPollMark_, dm = mi - wmMissMark_;
+        wmPollMark_ = pl; wmMissMark_ = mi;
+        wmLossLast_ = (dp + dm) ? 100.0f * dm / (dp + dm) : 0.0f;
         wmRepLast_ = wmRepSec_; wmRepSec_ = 0;
     }
 }
@@ -966,7 +970,7 @@ String FunkLink::wmStatusJson() const {
         snprintf(peer, sizeof(peer),
                  "{\"name\":\"WM-Master (ELRS)\",\"role\":\"Zentrale\",\"partner\":true,\"addr\":\"%s\",\"mac\":\"%s\","
                  "\"pps\":%lu,\"loss\":%.1f,\"rssi\":%d,\"alive\":%s,\"drops\":%lu,\"gap\":%lu,\"bundle\":true,\"up\":\"%s\"}",
-                 a, mm, (unsigned long)wmCycLast_, con ? wmLossOf(wmCycLast_) : 100.0f, (int)wmRssi_,
+                 a, mm, (unsigned long)wmCycLast_, con ? wmLossLast_ : 100.0f, (int)wmRssi_,
                  alive ? "true" : "false", (unsigned long)wmDrops_, (unsigned long)wmMaxGapMs_, up.c_str());
     }
     uint32_t lostMs = wmLastMs_ ? now - wmLastMs_ : now - startMs_;

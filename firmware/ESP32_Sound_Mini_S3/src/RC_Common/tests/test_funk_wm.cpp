@@ -192,6 +192,27 @@ static void test_frames() {
     TEST_ASSERT_TRUE(wmUplinkAllowed(lua.data(), (uint8_t)lua.size()));
 }
 
+// Verlust aus Folgenummern: 1 Slave -> Schritt 2 (Abfrage + Suche)
+static void test_poll_loss() {
+    WmSlave s;
+    uint16_t q = 100;
+    for (int i = 0; i < 50; i++) { s.notePoll(q); q += 2; }
+    TEST_ASSERT_EQUAL_UINT32(0, s.pollsMissed);
+    q += 2; s.notePoll(q);                      // eine Abfrage verpasst
+    TEST_ASSERT_EQUAL_UINT32(1, s.pollsMissed);
+    q += 6; s.notePoll(q);                      // drei verpasst
+    TEST_ASSERT_EQUAL_UINT32(3 + 1 - 1, s.pollsMissed - 0);
+    // zweiter Slave kommt dazu: Schritt 3, nach zwei Fenstern kein Verlust mehr
+    for (int i = 0; i < 140; i++) { q += 3; s.notePoll(q); }
+    uint32_t m = s.pollsMissed;
+    for (int i = 0; i < 50; i++) { q += 3; s.notePoll(q); }
+    TEST_ASSERT_EQUAL_UINT32(m, s.pollsMissed);
+    TEST_ASSERT_EQUAL_UINT16(3, s.pollStep());
+    // Slave geht: Schritt 2 sofort ohne Verlust
+    for (int i = 0; i < 10; i++) { q += 2; s.notePoll(q); }
+    TEST_ASSERT_EQUAL_UINT32(m, s.pollsMissed);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_md5_and_uid);
@@ -199,6 +220,7 @@ int main() {
     RUN_TEST(test_join_then_cycle);
     RUN_TEST(test_window_and_timeout);
     RUN_TEST(test_frames);
+    RUN_TEST(test_poll_loss);
     return UNITY_END();
 }
 

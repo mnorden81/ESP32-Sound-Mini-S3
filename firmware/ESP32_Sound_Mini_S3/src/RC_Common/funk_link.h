@@ -249,6 +249,8 @@ private:
     volatile int8_t   wmRssi_ = 0;
     volatile uint32_t wmReplies_ = 0, wmFail_ = 0, wmMissed_ = 0, wmBad_ = 0, wmInFull_ = 0;
     volatile uint32_t wmSinceMs_ = 0, wmLastMs_ = 0, wmDrops_ = 0, wmMaxGapMs_ = 0;
+    uint32_t   wmPollMark_ = 0, wmMissMark_ = 0;   // 1.11.0: Verlust aus Folgenummern
+    float      wmLossLast_ = 0;
     uint32_t   wmCycSec_ = 0, wmCycLast_ = 0, wmRepSec_ = 0, wmRepLast_ = 0, wmScanAllowMs_ = 0;
 };
 #endif

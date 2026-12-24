@@ -191,6 +191,30 @@ struct WmSlave {
     uint32_t rnd = 1;
     // Zaehler
     uint32_t cycles = 0, discoveries = 0, joins = 0, slotChanges = 0;
+    // Verlust aus den Folgenummern: Der Master zaehlt jedes Paket (eine
+    // Abfrage je Platz + eine Suche je Zyklus). Zwischen zwei Abfragen an
+    // uns liegt ohne Verlust immer derselbe Schritt k; k ist der kleinste
+    // Schritt der letzten beiden Fenster zu je 64 Abfragen (folgt so einem
+    // weiteren Slave). Ein Schritt von n*k heisst n-1 Abfragen verpasst.
+    uint16_t pollSeq = 0;
+    bool     havePollSeq = false;
+    uint16_t stepCur = 0xFFFF, stepPrev = 0xFFFF;
+    uint8_t  stepCount = 0;
+    uint32_t polls = 0, pollsMissed = 0;
+
+    uint16_t pollStep() const { return stepCur < stepPrev ? stepCur : stepPrev; }
+    void notePoll(uint16_t s) {
+        if (havePollSeq) {
+            uint16_t step = (uint16_t)(s - pollSeq);
+            if (step > 0 && step < 1000) {
+                if (step < stepCur) stepCur = step;
+                uint16_t k = pollStep();
+                if (step > k) pollsMissed += (uint32_t)((step + k / 2) / k) - 1;
+                if (++stepCount >= 64) { stepPrev = stepCur; stepCur = 0xFFFF; stepCount = 0; }
+            }
+        }
+        pollSeq = s; havePollSeq = true; polls++;
+    }
 
     void reset(const uint8_t u[6], const uint8_t mac[6], uint32_t seed) {
         uint8_t u2[6], m2[6];
@@ -232,6 +256,7 @@ struct WmSlave {
         uint8_t newSlot = (same && p.kind == WM_KIND_DISCOVERY) ? slot : p.slot;
         int res = (!same || newSlot != slot) ? 2 : 1;
         if (newSlot != slot && newSlot != WM_NO_SLOT) slotChanges++;
+        if (res == 2) { havePollSeq = false; stepCur = stepPrev = 0xFFFF; stepCount = 0; }   // neuer Master/Platz
         memcpy(master, src, 6);
         masterSeen = true;
         session = p.session;
@@ -248,6 +273,7 @@ struct WmSlave {
             }
         } else {
             cycles++;
+            notePoll(p.seq);
             lastCycle = now;
             haveCycle = true;
             valid = p.valid;
