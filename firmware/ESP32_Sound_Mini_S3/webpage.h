@@ -326,11 +326,14 @@ Sounds und Konfigurations-Backups liegen im Flash des Moduls.
 <option value="0">Kabel (ohne Funk)</option>
 <option value="1">Kabel + Funk (Zentrale)</option>
 <option value="2">Funk (Teilnehmer)</option>
+<option value="3">Funk (WM-Master, ESP-NOW v5)</option>
 </select>
 </div>
 <div id="fk-rows">
-<div class="row"><span class="lbl">Fahrzeug-Kennung</span><input type="number" id="fk-id" min="1" max="255" style="width:90px"></div>
-<div class="row"><span class="lbl">Funkkanal</span><select id="fk-ch"></select></div>
+<div class="row" id="fk-row-phrase" style="display:none"><span class="lbl">ELRS-Bindephrase</span><input type="text" id="fk-phrase" maxlength="100" placeholder="wie beim Empf&auml;nger" autocomplete="off" style="flex:1;min-width:140px"><button class="btn btn-s" onclick="saveFunkPhrase()">&Uuml;bernehmen</button></div>
+<div class="row" id="fk-row-uid" style="display:none"><span class="lbl">Bindungs-UID</span><span style="font-family:var(--mono)" id="fk-uid">-</span></div>
+<div class="row" id="fk-row-id"><span class="lbl">Fahrzeug-Kennung</span><input type="number" id="fk-id" min="1" max="255" style="width:90px"></div>
+<div class="row"><span class="lbl" id="fk-lbl-ch">Funkkanal</span><select id="fk-ch"></select></div>
 <div class="row"><span class="lbl">Sendeleistung</span><select id="fk-pwr">
 <option value="2">2 dBm</option><option value="5">5 dBm</option><option value="8">8 dBm</option>
 <option value="11">11 dBm</option><option value="15">15 dBm</option><option value="20">20 dBm</option></select></div>
@@ -792,6 +795,7 @@ if(!s.options.length) for(var c=1;c<=13;c++) s.add(new Option('Kanal '+c+([1,6,1
 sv('fk-mode',f.mode);
 funkModeCfg=f.mode;
 sv('fk-id',f.id); sv('fk-ch',f.ch); sv('fk-pwr',f.pwr); sv('fk-rate',f.rate); sv('fk-back',f.back?1:0);
+document.getElementById('fk-uid').textContent=f.uid||'keine (Bindephrase eintragen)';
 document.getElementById('tab-btn-funk').style.display=f.boot?'':'none';
 onFunkMode();
 }
@@ -799,11 +803,26 @@ function onFunkMode(){
 var m=gi('fk-mode');
 document.getElementById('fk-rows').style.display=m?'':'none';
 document.getElementById('fk-row-rate').style.display=m===1?'':'none';
-document.getElementById('fk-row-back').style.display=m===2?'':'none';
+document.getElementById('fk-row-back').style.display=(m===2||m===3)?'':'none';
+document.getElementById('fk-row-id').style.display=m===3?'none':'';
+document.getElementById('fk-row-phrase').style.display=m===3?'':'none';
+document.getElementById('fk-row-uid').style.display=m===3?'':'none';
+document.getElementById('fk-lbl-ch').textContent=m===3?'Startkanal (Suche)':'Funkkanal';
 document.getElementById('fk-help').textContent=m===1
 ?'Zentrale: Kanaele kommen vom Empfaenger am Kabel und gehen zusaetzlich in den Funk. Pro Fahrzeug genau eine Zentrale.'
+:m===3?'WM-Master: Der ELRS-Empfaenger mit Wilhelm Meiers ESP-NOW-Master (ELRS-Fork, Protokoll v5) schickt Kanaele und Lua direkt per Funk. Bindephrase wie beim Empfaenger eintragen. Den Kanal sucht das Modul selbst (Vorgabe beim Master: Kanal 1). Bis zu 4 Module je Master, der Kabel-Eingang (Port A) bleibt frei.'
 :m===2?'Teilnehmer: Kanaele kommen aus dem Funk, der Kabel-Eingang (Port A) bleibt frei. Kennung und Kanal wie bei der Zentrale einstellen.'
 :'Ohne Funk: Kanaele nur vom Kabel (Port A).';
+}
+function saveFunkPhrase(){   // WM-Master: UID rechnet das Modul (MD5 wie ELRS), die Phrase wird nicht gespeichert
+var ph=document.getElementById('fk-phrase').value;
+if(!ph.trim()){alert('Bitte die Bindephrase eintragen.');return;}
+xpost('/api/config',{funk_phrase:ph},function(){
+document.getElementById('fk-phrase').value='';
+var h=document.getElementById('fk-hint');
+h.textContent='Bindephrase uebernommen, wirkt nach einem Neustart des Moduls.'; h.style.color='var(--green)';
+loadConfig();
+});
 }
 function saveFunk(){
 var id=Math.max(1,Math.min(255,gi('fk-id')||1));
@@ -829,6 +848,12 @@ document.getElementById('f-sub').textContent='Kennung '+f.id+' · Kanal '+f.ch+'
 var w=[];
 if(f.conflict) w.push('Funk-Konflikt: eine zweite Zentrale mit derselben Kennung ist im Funk. Pro Fahrzeug nur eine Zentrale.');
 if(f.dup_addr) w.push('Adresskonflikt: eine Gegenstelle hat dieselbe CRSF-Adresse ('+f.addr+'). Modul-Adresse aendern.');
+if(f.wm){   // WM-Master
+if(!f.wm.uid) w.push('Keine Bindephrase eingestellt: Reiter Einstellungen, Karte Funk.');
+else if(!f.wm.found) w.push('Suche den WM-Master (UID '+f.wm.uid+'), gerade Kanal '+f.ch+(f.wm.scan?'':' (Suche pausiert, solange ein Geraet am WLAN des Moduls haengt)')+'.');
+else if(f.wm.slot<0) w.push('Master gefunden, Anmeldung laeuft ('+f.wm.joins+' Anmeldungen gesendet, '+f.wm.missed+' Sendefenster verpasst, RSSI '+f.rssi+' dBm).');
+else if(!f.wm.valid) w.push('Master meldet: ELRS-Link weg. Failsafe.');
+}
 if(!ok&&!Z) w.push('Failsafe: seit '+(f.lost_ms/1000).toFixed(1).replace('.',',')+' s nichts von der Zentrale. Motor und Sounds aus, an Port B/C geht nichts weiter.');
 var wd=document.getElementById('f-warn'); wd.style.display=w.length?'':'none'; wd.innerHTML=w.join('<br>');
 var o=f.own;

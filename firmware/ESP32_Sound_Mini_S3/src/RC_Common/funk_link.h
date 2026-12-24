@@ -31,6 +31,14 @@
 //   - Selbstheilung: Bleibt die Sende-Quittung des Funkchips aus oder
 //     schlaegt das Senden dauernd fehl, startet ESP-NOW neu.
 //
+// Seit 1.11.0 (Rolle FUNK_WM, funk_wm.h): Teilnehmer am ESP-NOW-Master
+// von Wilhelm Meier (ELRS-Fork, Protokoll v5). Der ELRS-Empfaenger selbst
+// ist der Master, fragt das Modul alle 10 ms ab und schickt Kanaele und
+// Lua/Kommandos mit. Statt Kennung gilt die ELRS-Bindephrase (UID), der
+// Kanal wird gesucht (Start mit cfg.ch, Wilhelms Vorgabe ist Kanal 1).
+// Abfrage und Antwort laufen in einer eigenen Task mit Zeitgeber, weil
+// die Antwort 200 bis 800 us nach der Abfrage gesendet sein muss.
+//
 // Failsafe: kommt nichts mehr aus dem Funk, liefert der Teilnehmer keine
 // CRSF-Frames mehr. Das Modul geht dann in seinen eigenen Failsafe wie bei
 // abgezogenem Kabel.
@@ -52,6 +60,7 @@ static constexpr uint8_t FUNK_AUS        = 0;
 static constexpr uint8_t FUNK_ZENTRALE   = 1;
 static constexpr uint8_t FUNK_TEILNEHMER = 2;
 static constexpr uint8_t FUNK_BRUECKE    = 3;   // nur als Gegenstelle
+static constexpr uint8_t FUNK_WM         = 4;   // 1.11.0: Teilnehmer an Wilhelms Master
 
 struct FunkConfig {
     uint8_t id     = 1;     // Fahrzeug-Kennung 1..255
@@ -59,6 +68,8 @@ struct FunkConfig {
     uint8_t pwr    = 20;    // Sendeleistung dBm (2..20)
     uint8_t rateMs = 10;    // Zentrale: Kanal-Frames hoechstens alle n ms (0 = alle)
     bool    back   = true;  // Teilnehmer: Rueckkanal (Lua, Telemetrie)
+    uint8_t uid[6] = {0};   // 1.11.0 FUNK_WM: ELRS-Bindungs-UID aus der Bindephrase
+    bool    uidSet = false;
 };
 
 // Auswahllisten fuer Lua/WebUI
@@ -74,6 +85,10 @@ void    funkConfigClamp(FunkConfig& c);
 const char* funkRoleName(uint8_t role);
 
 #include "funk_bundle.h"   // 1.10.0: Buendel und ELRS-Link-Status
+#include "funk_wm.h"       // 1.11.0: Wilhelms ESP-NOW-Master (v5)
+
+// UID als Text "8f:34:b8:30:45:7a" (out mind. 18 Byte), "" ohne UID
+void funkUidText(const FunkConfig& c, char* out);
 
 #if defined(ARDUINO) && defined(ESP32)
 #include <Arduino.h>
@@ -83,9 +98,11 @@ const char* funkRoleName(uint8_t role);
 #define FUNK_MAX_PEERS  8
 #define FUNK_RING       1024   // Empfangspuffer (Bytes) fuer die CRSF-Seite
 
-// NVS-Schluessel fkid fkch fkpwr fkrate fkback im Namensraum des Projekts
+// NVS-Schluessel fkid fkch fkpwr fkrate fkback (1.11.0: fkuid) im Namensraum des Projekts
 void funkConfigLoad(Preferences& p, FunkConfig& c);
 void funkConfigSave(Preferences& p, const FunkConfig& c);
+
+struct FunkWmRx;   // 1.11.0, in funk_link.cpp
 
 class FunkLink : public Stream {
 public:
@@ -102,7 +119,7 @@ public:
 
     bool    active()   const { return role_ != FUNK_AUS; }
     uint8_t role()     const { return role_; }
-    uint8_t channel()  const { return cfg_.ch; }
+    uint8_t channel()  const { return role_ == FUNK_WM ? wmCh_ : cfg_.ch; }
     const FunkConfig& config() const { return cfg_; }
     bool connected() const;      // Gegenstelle in den letzten 500 ms gehoert
     bool conflict()  const;      // Zentrale hoert eine zweite Zentrale
@@ -153,6 +170,12 @@ public:
     // intern (Callback aus dem WLAN-Task)
     void onRecvRaw(const uint8_t* mac, const uint8_t* data, int len, int8_t rssi);
     void onSentRaw(bool ok, bool unicast);
+    void wmWorker();   // 1.11.0: Task fuer Abfrage/Antwort
+
+    // 1.11.0 FUNK_WM: Zustand fuer Lua/Web
+    uint8_t wmSlot() const { return wm_.slot; }
+    bool    wmMasterFound() const;
+    bool    wmChannelsValid() const { return wm_.valid; }
 
 private:
     struct Counters { uint32_t framesOut, framesIn, rcOut, rcIn, sent; };
@@ -200,6 +223,35 @@ private:
     volatile uint32_t cbCount_ = 0, lastCbMs_ = 0;
     uint32_t   submitCount_ = 0, waitSinceMs_ = 0, restarts_ = 0;
     uint16_t   errRun_ = 0;
+    // 1.11.0 FUNK_WM (Wilhelms Master), Felder ab hier nur in dieser Rolle
+    bool       wmBegin();
+    void       wmLoop();
+    void       wmHandle(const FunkWmRx& it);
+    void       wmTransmit(uint32_t now);
+    void       wmRadioRestart();
+    void       wmMasterPeer(const uint8_t* mac);
+    void       wmClear();
+    String     wmStatusJson() const;
+    WmSlave    wm_;
+    void*      wmTask_ = nullptr;
+    void*      wmTimer_ = nullptr;
+    void*      wmPktQ_ = nullptr;    // Funkpakete WLAN-Task -> Worker
+    void*      wmInQ_ = nullptr;     // Frames Worker -> loop()
+    void*      wmOutQ_ = nullptr;    // Frames loop() -> Worker
+    volatile uint8_t  wmCh_ = 1;
+    volatile bool     wmScanOk_ = true;      // Kanalsuche erlaubt (kein WLAN-Gast)
+    volatile bool     wmSentFlag_ = false, wmSentOk_ = false;
+    bool       wmSubmitted_ = false, wmPaySent_ = false;
+    uint32_t   wmSubmitAt_ = 0, wmScanAt_ = 0;
+    uint8_t    wmPay_[WM_MAX_PAYLOAD];
+    uint8_t    wmPayLen_ = 0;
+    uint8_t    wmPeer_[6] = {0};
+    volatile int8_t   wmRssi_ = 0;
+    volatile uint32_t wmReplies_ = 0, wmFail_ = 0, wmMissed_ = 0, wmBad_ = 0, wmInFull_ = 0;
+    volatile uint32_t wmSinceMs_ = 0, wmLastMs_ = 0, wmDrops_ = 0, wmMaxGapMs_ = 0;
+    uint32_t   wmPollMark_ = 0, wmMissMark_ = 0;   // 1.11.0: Verlust aus Folgenummern
+    float      wmLossLast_ = 0;
+    uint32_t   wmCycSec_ = 0, wmCycLast_ = 0, wmRepSec_ = 0, wmRepLast_ = 0, wmScanAllowMs_ = 0;
 };
 #endif
 

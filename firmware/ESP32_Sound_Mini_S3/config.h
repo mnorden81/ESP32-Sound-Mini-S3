@@ -95,7 +95,7 @@ struct ConfigData {
     bool     LedRgb;
 
     // v0.14: Funk (ESP-NOW, RC_Common funk_link). FunkMode 0 = Kabel,
-    // 1 = Kabel + Funk (Zentrale), 2 = Funk (Teilnehmer). Wirkt nach Neustart.
+    // 1 = Kabel + Funk (Zentrale), 2 = Funk (Teilnehmer), 3 = WM-Master (v0.30). Wirkt nach Neustart.
     uint8_t    FunkMode;
     FunkConfig Funk;             // Kennung, Kanal, Leistung, Rate, Rueckkanal
     LeakConfig Leak;             // v0.21: Leckagesensor (Rolle Leck), NVS lk*

@@ -149,7 +149,7 @@ void loadConfig() {
         }
     }
     config.LedRgb                 = p.getBool("ledrgb", STATUS_LED_RGB_DEFAULT);   // v0.13
-    config.FunkMode               = (uint8_t)constrain(p.getUChar("fkmode", 0), 0, 2);   // v0.14
+    config.FunkMode               = (uint8_t)constrain(p.getUChar("fkmode", 0), 0, 3);   // v0.14, v0.30: 3 = WM-Master
     funkConfigLoad(p, config.Funk);
     config.sport_poll_id[0]       = (uint8_t)p.getInt("spid0", 0xA1);
     config.sport_poll_id[1]       = (uint8_t)p.getInt("spid1", 0x22);

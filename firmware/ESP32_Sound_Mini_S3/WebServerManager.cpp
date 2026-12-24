@@ -343,12 +343,17 @@ void WebServerManager::handleApiConfigPost() {
   }
 
   // v0.14: Funk, wirkt nach Neustart
-  if (jsonGetInt(body, "funk_mode", v)) { config.FunkMode = (uint8_t)constrain(v,0,2); changed=true; }
+  if (jsonGetInt(body, "funk_mode", v)) { config.FunkMode = (uint8_t)constrain(v,0,3); changed=true; }   // v0.30: 3 = WM-Master
   if (jsonGetInt(body, "funk_id",   v)) { config.Funk.id     = (uint8_t)constrain(v,1,255); changed=true; }
   if (jsonGetInt(body, "funk_ch",   v)) { config.Funk.ch     = (uint8_t)constrain(v,1,13);  changed=true; }
   if (jsonGetInt(body, "funk_pwr",  v)) { config.Funk.pwr    = (uint8_t)constrain(v,2,20);  changed=true; }
   if (jsonGetInt(body, "funk_rate", v)) { config.Funk.rateMs = (uint8_t)constrain(v,0,50);  changed=true; }
   if (jsonGetInt(body, "funk_back", v)) { config.Funk.back   = (v != 0);                    changed=true; }
+  { char ph[104];   // v0.30: Bindephrase -> UID (wie ELRS), die Phrase selbst wird nicht gespeichert
+    if (jsonGetStr(body, "funk_phrase", ph, sizeof(ph)) && ph[0]) {
+      uint8_t u[6]; wmUidFromPhrase(ph, u);
+      memcpy(config.Funk.uid, u, 6); config.Funk.uidSet = true; changed = true;
+    } }
   funkConfigClamp(config.Funk);
 
   // S.Port Poll-IDs (Hex-String "A1" → uint8_t 0xA1)
@@ -468,7 +473,9 @@ String WebServerManager::buildConfigJson() {
   j += "\"funk\":{\"mode\":" + String(config.FunkMode) + ",\"boot\":" + String(FunkMode_boot);
   j += ",\"id\":" + String(config.Funk.id) + ",\"ch\":" + String(config.Funk.ch);
   j += ",\"pwr\":" + String(config.Funk.pwr) + ",\"rate\":" + String(config.Funk.rateMs);
-  j += ",\"back\":" + String(config.Funk.back ? 1 : 0) + "},";
+  j += ",\"back\":" + String(config.Funk.back ? 1 : 0);
+  { char u[18]; funkUidText(config.Funk, u); j += ",\"uid\":\"" + String(u) + "\""; }   // v0.30
+  j += "},";
   j += "\"version\":\"" + String(versionString) + "\"";
   j += "}";
   return j;
