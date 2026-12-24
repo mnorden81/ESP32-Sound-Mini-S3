@@ -24,7 +24,18 @@ const char* funkRoleName(uint8_t role) {
         case FUNK_ZENTRALE:   return "Zentrale";
         case FUNK_TEILNEHMER: return "Teilnehmer";
         case FUNK_BRUECKE:    return "Brücke";
+        case FUNK_WM:         return "WM-Teilnehmer";
         default:              return "Aus";
+    }
+}
+
+void funkUidText(const FunkConfig& c, char* out) {
+    if (!c.uidSet) { out[0] = 0; return; }
+    static const char hx[] = "0123456789abcdef";
+    for (int i = 0; i < 6; i++) {
+        out[3 * i] = hx[c.uid[i] >> 4];
+        out[3 * i + 1] = hx[c.uid[i] & 15];
+        out[3 * i + 2] = i < 5 ? ':' : 0;
     }
 }
 
@@ -35,6 +46,9 @@ const char* funkRoleName(uint8_t role) {
 #include <esp_mac.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <freertos/task.h>
+#include <esp_timer.h>
+#include <esp_random.h>
 
 void funkConfigLoad(Preferences& p, FunkConfig& c) {
     FunkConfig d;
@@ -43,6 +57,8 @@ void funkConfigLoad(Preferences& p, FunkConfig& c) {
     c.pwr    = p.getUChar("fkpwr",  d.pwr);
     c.rateMs = p.getUChar("fkrate", d.rateMs);
     c.back   = p.getBool ("fkback", d.back);
+    c.uidSet = p.getBytes("fkuid", c.uid, 6) == 6;   // 1.11.0
+    if (!c.uidSet) memset(c.uid, 0, 6);
     funkConfigClamp(c);
 }
 void funkConfigSave(Preferences& p, const FunkConfig& c) {
@@ -51,6 +67,8 @@ void funkConfigSave(Preferences& p, const FunkConfig& c) {
     p.putUChar("fkpwr",  c.pwr);
     p.putUChar("fkrate", c.rateMs);
     p.putBool ("fkback", c.back);
+    if (c.uidSet) p.putBytes("fkuid", c.uid, 6);       // 1.11.0
+    else if (p.isKey("fkuid")) p.remove("fkuid");
 }
 
 // ── Paketformat (gleich wie Funk-Bruecke v0.1.9, Version 1) ─────────────
@@ -106,8 +124,24 @@ static void onSentCb(const uint8_t* mac, esp_now_send_status_t st) {
     s_funk->onSentRaw(st == ESP_NOW_SEND_SUCCESS, mac && memcmp(mac, BCAST, 6) != 0);
 }
 
+// 1.11.0 FUNK_WM: Paket mit Empfangszeit fuer den Worker
+struct FunkWmRx { uint8_t mac[6]; int8_t rssi; uint8_t len; uint32_t t; uint8_t data[WM_MAX_PACKET]; };
+struct FunkWmFrame { uint8_t len; uint8_t data[64]; };
+
 // WLAN-Task: nur pruefen und in die Warteschlange, Auswertung in loop()
 void FunkLink::onRecvRaw(const uint8_t* mac, const uint8_t* data, int len, int8_t rssi) {
+    if (role_ == FUNK_WM) {
+        if (!wmPktQ_ || len < (int)WM_HEADER || len > (int)WM_MAX_PACKET || data[0] != 'E' || data[1] != 'N') return;
+        FunkWmRx it;
+        it.t = (uint32_t)esp_timer_get_time();
+        memcpy(it.mac, mac, 6);
+        it.rssi = rssi;
+        it.len = (uint8_t)len;
+        memcpy(it.data, data, len);
+        if (xQueueSend((QueueHandle_t)wmPktQ_, &it, 0) != pdTRUE) qFull_++;
+        xTaskNotifyGive((TaskHandle_t)wmTask_);
+        return;
+    }
     if (len < (int)sizeof(PktHdr) || len > RXQ_DATA) return;
     const PktHdr* h = (const PktHdr*)data;
     if (h->magic0 != 'P' || h->magic1 != 'F' || h->version != 1 || h->group != cfg_.id) return;
@@ -120,6 +154,12 @@ void FunkLink::onRecvRaw(const uint8_t* mac, const uint8_t* data, int len, int8_
 }
 
 void FunkLink::onSentRaw(bool ok, bool unicast) {
+    if (role_ == FUNK_WM) {
+        wmSentOk_ = ok;
+        wmSentFlag_ = true;
+        if (wmTask_) xTaskNotifyGive((TaskHandle_t)wmTask_);
+        return;
+    }
     cbCount_++;
     lastCbMs_ = millis();
     if (!ok && unicast) noAck_++;
@@ -139,6 +179,23 @@ bool FunkLink::espSend(const uint8_t* mac, const uint8_t* data, size_t len) {
 
 // ESP-NOW starten bzw. nach einem Neustart wieder einrichten
 void FunkLink::radioStart() {
+    if (role_ == FUNK_WM) {   // 1.11.0: Kanal 0 = "der gerade eingestellte" (Kanalsuche)
+        esp_wifi_set_channel(wmCh_, WIFI_SECOND_CHAN_NONE);
+        esp_wifi_set_max_tx_power(cfg_.pwr * 4);
+        esp_now_register_recv_cb(onRecvCb);
+        esp_now_register_send_cb(onSentCb);
+        // 6 Mbit/s wie Wilhelms Master und Slaves: Die Anmeldung muss
+        // spaetestens 1,6 ms nach der Suche beim Master sein. Mit der
+        // Standardrate 1 Mbit/s braucht sie allein in der Luft ~0,8 ms und
+        // kam im ersten Test nie an (v5.19 Pilot 2).
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+        esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_6M);
+#pragma GCC diagnostic pop
+        memset(wmPeer_, 0, 6);
+        wmMasterPeer(BCAST);
+        return;
+    }
     esp_wifi_set_channel(cfg_.ch, WIFI_SECOND_CHAN_NONE);
     esp_wifi_set_max_tx_power(cfg_.pwr * 4);   // Einheit 0,25 dBm
     esp_now_register_recv_cb(onRecvCb);
@@ -175,7 +232,7 @@ void FunkLink::setName(const char* name) {
 
 bool FunkLink::begin(uint8_t role, const FunkConfig& cfg, const char* name, uint8_t crsfAddr) {
     role_ = FUNK_AUS;
-    if (role != FUNK_ZENTRALE && role != FUNK_TEILNEHMER) return false;
+    if (role != FUNK_ZENTRALE && role != FUNK_TEILNEHMER && role != FUNK_WM) return false;
     cfg_ = cfg;
     funkConfigClamp(cfg_);
     setName(name);
@@ -192,6 +249,7 @@ bool FunkLink::begin(uint8_t role, const FunkConfig& cfg, const char* name, uint
         esp_read_mac(myMac_, ESP_MAC_WIFI_STA);
     if (esp_now_init() != ESP_OK) { Serial.println("Funk: ESP-NOW Start fehlgeschlagen"); return false; }
     s_funk = this;
+    if (role == FUNK_WM) return wmBegin();   // 1.11.0
     radioStart();
     role_ = role;
     startMs_ = lastSecMs_ = millis();
@@ -204,7 +262,7 @@ bool FunkLink::begin(uint8_t role, const FunkConfig& cfg, const char* name, uint
 void FunkLink::wifiChanged() {
     if (!active()) return;
     // AP-Start/-Stop kann Kanal und Sendeleistung zuruecksetzen
-    esp_wifi_set_channel(cfg_.ch, WIFI_SECOND_CHAN_NONE);
+    esp_wifi_set_channel(channel(), WIFI_SECOND_CHAN_NONE);
     esp_wifi_set_max_tx_power(cfg_.pwr * 4);
 }
 
@@ -246,6 +304,7 @@ bool FunkLink::reachable(const Peer& p, uint32_t now) const {
 }
 
 bool FunkLink::connected() const {
+    if (role_ == FUNK_WM) return wm_.connected((uint32_t)esp_timer_get_time());
     uint32_t now = millis();
     for (auto& p : peers_) if (isPartner(p) && now - p.lastAnyMs <= ALIVE_MS) return true;
     return false;
@@ -267,6 +326,7 @@ bool FunkLink::dupAddr() const {
 }
 
 uint8_t FunkLink::partnerCount() const {
+    if (role_ == FUNK_WM) return connected() ? 1 : 0;
     uint32_t now = millis();
     uint8_t n = 0;
     for (auto& p : peers_) if (isPartner(p) && now - p.lastAnyMs <= ALIVE_MS) n++;
@@ -278,7 +338,11 @@ static float peerLoss(const FunkLink::Peer& p) {
     return tot ? 100.0f * p.lost / tot : 0.0f;
 }
 
+// 1.11.0 FUNK_WM: Verlust aus den Abfragen je Sekunde (Soll 100)
+static float wmLossOf(uint32_t cps) { return cps >= 100 ? 0.0f : (float)(100 - cps); }
+
 float FunkLink::worstLoss() const {
+    if (role_ == FUNK_WM) return connected() ? wmLossOf(wmCycLast_) : 0.0f;
     float w = 0;
     uint32_t now = millis();
     for (auto& p : peers_) if (isPartner(p) && now - p.lastAnyMs <= ALIVE_MS && peerLoss(p) > w) w = peerLoss(p);
@@ -286,6 +350,7 @@ float FunkLink::worstLoss() const {
 }
 
 int8_t FunkLink::worstRssi() const {
+    if (role_ == FUNK_WM) return connected() ? wmRssi_ : 0;
     int8_t w = 0;
     bool any = false;
     uint32_t now = millis();
@@ -299,6 +364,16 @@ int8_t FunkLink::worstRssi() const {
 // ── Senden ───────────────────────────────────────────────────────────────
 void FunkLink::sendFrame(const uint8_t* f, uint8_t n) {
     if (!active() || n < 4 || n > 64) return;
+    if (role_ == FUNK_WM) {   // 1.11.0: in die Antwort an den Master
+        if (!cfg_.back) { backDrop_++; return; }
+        if (!wmUplinkAllowed(f, n)) return;
+        cnt_.framesOut++;
+        FunkWmFrame fr;
+        fr.len = n;
+        memcpy(fr.data, f, n);
+        if (xQueueSend((QueueHandle_t)wmOutQ_, &fr, 0) != pdTRUE) qFull_++;
+        return;
+    }
     uint32_t now = millis();
     if (role_ == FUNK_ZENTRALE) elrs_.onFrame(f, n, now);  // 0x14 vom Empfaenger
     if (role_ == FUNK_TEILNEHMER && !cfg_.back) { backDrop_++; return; }   // nur empfangen
@@ -354,6 +429,10 @@ void FunkLink::flushBundle() {
 }
 
 uint8_t FunkLink::elrsLink() const {
+    if (role_ == FUNK_WM) {   // Master meldet "Kanaele gueltig" nur bei stehendem ELRS-Link
+        if (!wm_.hasMaster((uint32_t)esp_timer_get_time())) return 0;
+        return wm_.valid ? 1 : 2;
+    }
     uint32_t now = millis();
     if (role_ == FUNK_ZENTRALE) return funkElrsCode(elrs_.flags(now));
     uint8_t code = 0;
@@ -533,6 +612,7 @@ void FunkLink::everySecond() {
 
 void FunkLink::loop() {
     if (!active()) return;
+    if (role_ == FUNK_WM) { wmLoop(); return; }
     FunkRxItem it;
     int budget = 8;   // loop() bleibt bedienbar, Rest beim naechsten Mal
     while (budget-- > 0 && xQueueReceive((QueueHandle_t)rxQueue_, &it, 0) == pdTRUE)
@@ -559,6 +639,7 @@ void FunkLink::resetStats() {
     wrBytes_ = wrResync_ = backDrop_ = noPeer_ = 0;
     bundlesOut_ = bundlesIn_ = elrsDrop_ = 0;
     cnt_.sent = cntSec_.sent = 0;
+    wmReplies_ = wmFail_ = wmMissed_ = wmBad_ = wmInFull_ = wmDrops_ = wmMaxGapMs_ = 0;
 }
 
 // ── JSON ─────────────────────────────────────────────────────────────────
@@ -604,6 +685,7 @@ String FunkLink::summaryJson() const {
 
 String FunkLink::statusJson() const {
     if (!active()) return "{\"role\":null}";
+    if (role_ == FUNK_WM) return wmStatusJson();
     uint32_t now = millis();
     String j = "{\"role\":\"" + String(funkRoleName(role_)) + "\"";
     j += ",\"name\":\"" + jsonText(name_) + "\"";
@@ -649,6 +731,267 @@ String FunkLink::statusJson() const {
     }
     j += "]}";
     return j;
+}
+
+// ── 1.11.0 FUNK_WM: Teilnehmer an Wilhelm Meiers ESP-NOW-Master (v5) ────
+static constexpr int      WM_PKTQ_LEN   = 6;
+static constexpr int      WM_FRAMEQ_LEN = 24;
+
+static void wmTaskEntry(void* arg) { static_cast<FunkLink*>(arg)->wmWorker(); }
+static void wmTimerCb(void* arg) {
+    TaskHandle_t t = (TaskHandle_t)arg;
+    if (t) xTaskNotifyGive(t);
+}
+
+bool FunkLink::wmMasterFound() const { return wm_.hasMaster((uint32_t)esp_timer_get_time()); }
+
+// Gegenstelle (Master oder Rundruf) mit Kanal 0 = aktueller Kanal
+// eintragen. Ein alter Master wird entfernt. Die Rate (6 Mbit/s) setzt
+// radioStart() fuer alle Gegenstellen.
+void FunkLink::wmMasterPeer(const uint8_t* mac) {
+    if (mac != BCAST) {
+        static const uint8_t zero[6] = {0, 0, 0, 0, 0, 0};
+        if (!memcmp(wmPeer_, mac, 6)) return;
+        if (memcmp(wmPeer_, zero, 6) && esp_now_is_peer_exist(wmPeer_)) esp_now_del_peer(wmPeer_);
+        memcpy(wmPeer_, mac, 6);
+    }
+    if (esp_now_is_peer_exist(mac)) return;
+    esp_now_peer_info_t pi = {};
+    memcpy(pi.peer_addr, mac, 6);
+    pi.channel = 0;
+    pi.ifidx   = WIFI_IF_STA;
+    pi.encrypt = false;
+    if (esp_now_add_peer(&pi) != ESP_OK) { sendErr_++; return; }
+}
+
+bool FunkLink::wmBegin() {
+    if (!cfg_.uidSet) {
+        Serial.println("Funk WM: keine Bindephrase eingestellt, Funk bleibt aus");
+        return false;
+    }
+    if (!wmPktQ_) wmPktQ_ = xQueueCreate(WM_PKTQ_LEN, sizeof(FunkWmRx));
+    if (!wmInQ_)  wmInQ_  = xQueueCreate(WM_FRAMEQ_LEN, sizeof(FunkWmFrame));
+    if (!wmOutQ_) wmOutQ_ = xQueueCreate(WM_FRAMEQ_LEN, sizeof(FunkWmFrame));
+    if (!wmPktQ_ || !wmInQ_ || !wmOutQ_) return false;
+    wmCh_ = cfg_.ch;
+    wm_.reset(cfg_.uid, myMac_, esp_random());
+    startMs_ = lastSecMs_ = millis();
+    wmScanAt_ = (uint32_t)esp_timer_get_time();
+    if (!wmTask_) {
+        // Hoehere Prioritaet als loop(): die Antwort muss 200-800 us nach
+        // der Abfrage raus, egal was das Modul gerade tut
+        xTaskCreate(wmTaskEntry, "funk_wm", 4096, this, 10, (TaskHandle_t*)&wmTask_);
+        esp_timer_create_args_t ta = {};
+        ta.callback = wmTimerCb;
+        ta.arg = wmTask_;
+        ta.name = "funk_wm";
+        if (wmTask_) esp_timer_create(&ta, (esp_timer_handle_t*)&wmTimer_);
+    }
+    if (!wmTask_ || !wmTimer_) return false;
+    role_ = FUNK_WM;   // erst jetzt: die Callbacks verteilen nach Rolle
+    radioStart();
+    char u[18];
+    funkUidText(cfg_, u);
+    Serial.printf("Funk: WM-Teilnehmer (Protokoll v5), UID %s, Start Kanal %u, %u dBm, MAC %02X:%02X:%02X:%02X:%02X:%02X\n",
+                  u, (unsigned)wmCh_, cfg_.pwr, myMac_[0], myMac_[1], myMac_[2], myMac_[3], myMac_[4], myMac_[5]);
+    return true;
+}
+
+// Platz oder Master neu: alte Frames gehoeren nicht mehr dazu
+void FunkLink::wmClear() {
+    xQueueReset((QueueHandle_t)wmOutQ_);
+    wmPayLen_ = 0;
+    wmPaySent_ = false;
+}
+
+void FunkLink::wmHandle(const FunkWmRx& it) {
+    WmPoll p;
+    int r = wm_.accept(it.mac, it.data, it.len, it.t, p);
+    if (!r) { wmBad_++; return; }
+    if (it.rssi) wmRssi_ = it.rssi;
+    if (r == 2) { wmClear(); wmMasterPeer(it.mac); }
+    if (p.kind != WM_KIND_CYCLE) return;
+    uint32_t ms = millis();
+    uint32_t gap = wmLastMs_ ? ms - wmLastMs_ : 0;
+    if (!wmLastMs_ || gap > 2000) wmSinceMs_ = ms;
+    else {
+        if (gap > GAP_MS) wmDrops_++;
+        if (gap > wmMaxGapMs_) wmMaxGapMs_ = gap;
+    }
+    wmLastMs_ = ms;
+    wmCycSec_++;
+    // Erstes Frame = Kanaele (nur wenn der Master gueltige hat, sonst
+    // bleibt das Modul im Failsafe), dann erweiterte Frames fuer uns
+    const uint8_t* f = p.frames;
+    size_t left = p.framesLen;
+    bool first = true;
+    while (left >= 4) {
+        uint8_t n = (uint8_t)(f[1] + 2);
+        FunkWmFrame fr;
+        fr.len = 0;
+        if (first) {
+            if (p.valid) fr.len = wmPlainRcFrame(f, n, fr.data);
+            else elrsDrop_++;
+        } else if (wmForUs(f, n)) {
+            fr.len = n;
+            memcpy(fr.data, f, n);
+        }
+        if (fr.len && xQueueSend((QueueHandle_t)wmInQ_, &fr, 0) != pdTRUE) wmInFull_++;
+        first = false;
+        f += n; left -= n;
+    }
+}
+
+void FunkLink::wmTransmit(uint32_t now) {
+    bool join = wm_.joining();
+    uint8_t buf[WM_REPLY_HEADER + WM_MAX_PAYLOAD];
+    size_t n = wm_.header(buf);
+    if (!join) {
+        // Frames bleiben im Puffer, bis eine Antwort quittiert ist
+        FunkWmFrame fr;
+        while (xQueuePeek((QueueHandle_t)wmOutQ_, &fr, 0) == pdTRUE && wmPayLen_ + fr.len <= WM_MAX_PAYLOAD) {
+            xQueueReceive((QueueHandle_t)wmOutQ_, &fr, 0);
+            memcpy(wmPay_ + wmPayLen_, fr.data, fr.len);
+            wmPayLen_ += fr.len;
+        }
+        memcpy(buf + n, wmPay_, wmPayLen_);
+        n += wmPayLen_;
+    }
+    const uint8_t* dst = join ? BCAST : wm_.master;
+    if (esp_now_send(dst, buf, n) == ESP_OK) {
+        wmSubmitted_ = true;
+        wmSubmitAt_ = now;
+        wmPaySent_ = !join && wmPayLen_ > 0;
+        wmReplies_++;
+        wmRepSec_++;
+        if (wmPaySent_) cnt_.sent++;
+    } else {
+        sendErr_++;
+    }
+}
+
+// Quittung bleibt aus: ESP-NOW neu starten, Master neu suchen
+void FunkLink::wmRadioRestart() {
+    restarts_++;
+    Serial.printf("Funk WM: Neustart ESP-NOW (keine Quittung), %lu. Mal\n", (unsigned long)restarts_);
+    esp_timer_stop((esp_timer_handle_t)wmTimer_);
+    esp_now_deinit();
+    if (esp_now_init() != ESP_OK) Serial.println("Funk WM: ESP-NOW Neustart fehlgeschlagen");
+    xQueueReset((QueueHandle_t)wmPktQ_);
+    wmSentFlag_ = false;
+    wmSubmitted_ = false;
+    wm_.reset(cfg_.uid, myMac_, esp_random());
+    wmClear();
+    radioStart();
+}
+
+void FunkLink::wmWorker() {
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5));
+        if (wmSentFlag_) {
+            wmSentFlag_ = false;
+            if (wmSubmitted_) {
+                wmSubmitted_ = false;
+                if (wmSentOk_) { if (wmPaySent_) wmPayLen_ = 0; }
+                else { wmFail_++; noAck_++; }
+                wmPaySent_ = false;
+            }
+        }
+        FunkWmRx it;
+        for (int i = 0; i < WM_PKTQ_LEN && xQueueReceive((QueueHandle_t)wmPktQ_, &it, 0) == pdTRUE; i++)
+            wmHandle(it);
+        uint32_t now = (uint32_t)esp_timer_get_time();
+        if (wm_.expire(now)) wmClear();
+        if (wmSubmitted_ && now - wmSubmitAt_ >= WM_SEND_TIMEOUT_US) { wmRadioRestart(); continue; }
+        int st = wm_.replyState(now);
+        if (st == 1) {
+            if (wmSubmitted_) wmMissed_++;      // vorige Antwort noch unterwegs
+            else wmTransmit(now);
+        } else if (st < 0) {
+            wmMissed_++;
+        } else if (wm_.replyDue) {
+            esp_timer_stop((esp_timer_handle_t)wmTimer_);
+            esp_timer_start_once((esp_timer_handle_t)wmTimer_, wm_.waitUs(now));
+        }
+        // Kanalsuche: ohne Master alle 250 ms den naechsten Kanal (1-13),
+        // aber nicht, solange jemand am WLAN des Moduls haengt
+        if (!wm_.hasMaster(now) && wmScanOk_ && !wmSubmitted_ && now - wmScanAt_ >= WM_SCAN_DWELL_US) {
+            wmScanAt_ = now;
+            uint8_t ch = wmCh_ >= 13 ? 1 : wmCh_ + 1;
+            if (esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE) == ESP_OK) wmCh_ = ch;
+        } else if (wm_.hasMaster(now)) {
+            wmScanAt_ = now;
+        }
+    }
+}
+
+void FunkLink::wmLoop() {
+    FunkWmFrame fr;
+    for (int i = 0; i < WM_FRAMEQ_LEN && xQueueReceive((QueueHandle_t)wmInQ_, &fr, 0) == pdTRUE; i++) {
+        ringPut(fr.data, fr.len);
+        cnt_.framesIn++;
+        if (fr.data[2] == 0x16) cnt_.rcIn++;
+    }
+    uint32_t now = millis();
+    if (wm_.slot != WM_NO_SLOT && wmLastMs_) lastPartnerMs_ = wmLastMs_;
+    if (now - wmScanAllowMs_ >= 500) {   // WLAN-Gaeste? Dann Kanal nicht wechseln
+        wmScanAllowMs_ = now;
+        wmScanOk_ = !(WiFi.getMode() & WIFI_MODE_AP) || WiFi.softAPgetStationNum() == 0;
+    }
+    if (now - lastSecMs_ >= 1000) {
+        lastSecMs_ += 1000;
+        everySecond();
+        wmCycLast_ = wmCycSec_; wmCycSec_ = 0;
+        wmRepLast_ = wmRepSec_; wmRepSec_ = 0;
+    }
+}
+
+// Mit snprintf statt String-Verkettung: spart rund 2,5 kB Flash (C3 ist knapp)
+String FunkLink::wmStatusJson() const {
+    uint32_t now = millis();
+    uint32_t us = (uint32_t)esp_timer_get_time();
+    bool con = wm_.connected(us), found = wm_.hasMaster(us);
+    char u[18], mac[18], mm[18], peer[300];
+    funkUidText(cfg_, u);
+    snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", myMac_[0], myMac_[1], myMac_[2], myMac_[3], myMac_[4], myMac_[5]);
+    peer[0] = 0;
+    if (found) {
+        bool alive = wmLastMs_ && now - wmLastMs_ <= ALIVE_MS;
+        char a[24];
+        if (wm_.slot == WM_NO_SLOT) snprintf(a, sizeof(a), "meldet an");
+        else snprintf(a, sizeof(a), "Platz %u = 0x%02X", (unsigned)wm_.slot + 1, 0xD0 + wm_.slot);
+        const uint8_t* m = wm_.master;
+        snprintf(mm, sizeof(mm), "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
+        String up = alive ? upText(now - wmSinceMs_) : String("weg");
+        snprintf(peer, sizeof(peer),
+                 "{\"name\":\"WM-Master (ELRS)\",\"role\":\"Zentrale\",\"partner\":true,\"addr\":\"%s\",\"mac\":\"%s\","
+                 "\"pps\":%lu,\"loss\":%.1f,\"rssi\":%d,\"alive\":%s,\"drops\":%lu,\"gap\":%lu,\"bundle\":true,\"up\":\"%s\"}",
+                 a, mm, (unsigned long)wmCycLast_, con ? wmLossOf(wmCycLast_) : 100.0f, (int)wmRssi_,
+                 alive ? "true" : "false", (unsigned long)wmDrops_, (unsigned long)wmMaxGapMs_, up.c_str());
+    }
+    uint32_t lostMs = wmLastMs_ ? now - wmLastMs_ : now - startMs_;
+    static char j[1400];   // nur aus dem Web-Handler (loop-Task)
+    snprintf(j, sizeof(j),
+             "{\"role\":\"%s\",\"name\":\"%s\",\"addr_nr\":%u,\"addr\":\"%s\",\"mac\":\"%s\",\"id\":0,\"ch\":%u,\"pwr\":%u,"
+             "\"rate\":10,\"back\":%s,\"connected\":%s,\"lost_ms\":%lu,\"loss\":%.1f,\"rssi\":%d,\"conflict\":false,\"dup_addr\":false,"
+             "\"own\":{\"ch_cable\":0,\"ch_funk\":%lu,\"frames_out\":%lu,\"frames_in\":%lu,\"sent\":%lu,\"noack\":%lu,"
+             "\"qfull\":%lu,\"senderr\":%lu,\"crc\":%lu,\"stale\":%lu,\"rate_drop\":0},"
+             "\"elrs\":%u,\"restarts\":%lu,\"bundles_out\":%lu,\"bundles_in\":%lu,\"elrs_drop\":%lu,"
+             "\"wm\":{\"uid\":\"%s\",\"found\":%s,\"slot\":%d,\"valid\":%s,\"scan\":%s,\"joins\":%lu,\"missed\":%lu,\"bad\":%lu},"
+             "\"total\":{\"frames_out\":%lu,\"frames_in\":%lu,\"sent\":%lu,\"wr_bytes\":%lu,\"wr_resync\":%lu,\"back_drop\":%lu,\"no_peer\":%lu},"
+             "\"peers\":[%s]}",
+             funkRoleName(role_), jsonText(name_).c_str(), (unsigned)(crsfAddr_ >= 0xC0 ? crsfAddr_ - 0xC0 : 0),
+             hexAddr(crsfAddr_).c_str(), mac, (unsigned)wmCh_, (unsigned)cfg_.pwr,
+             cfg_.back ? "true" : "false", con ? "true" : "false", (unsigned long)lostMs, worstLoss(), (int)worstRssi(),
+             (unsigned long)cntLast_.rcIn, (unsigned long)cntLast_.framesOut, (unsigned long)cntLast_.framesIn,
+             (unsigned long)wmRepLast_, (unsigned long)wmFail_, (unsigned long)(qFull_ + wmInFull_), (unsigned long)sendErr_,
+             (unsigned long)wmBad_, (unsigned long)wmMissed_,
+             (unsigned)elrsLink(), (unsigned long)restarts_, (unsigned long)wmReplies_, (unsigned long)wm_.cycles, (unsigned long)elrsDrop_,
+             u, found ? "true" : "false", wm_.slot == WM_NO_SLOT ? -1 : (int)wm_.slot, wm_.valid ? "true" : "false",
+             (!found && wmScanOk_) ? "true" : "false", (unsigned long)wm_.joins, (unsigned long)wmMissed_, (unsigned long)wmBad_,
+             (unsigned long)cnt_.framesOut, (unsigned long)cnt_.framesIn, (unsigned long)cnt_.sent, (unsigned long)wrBytes_,
+             (unsigned long)wrResync_, (unsigned long)backDrop_, (unsigned long)noPeer_, peer);
+    return String(j);
 }
 
 void FunkLink::registerWeb(WebServer& server) {

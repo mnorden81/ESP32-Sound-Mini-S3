@@ -16,8 +16,21 @@ PST.common = function (o) {
       own: { ch_cable: 0, ch_funk: 0, frames_out: 0, frames_in: 0, sent: 0, noack: 0, qfull: 0, senderr: 0, crc: 0, stale: 0, rate_drop: 0 },
       elrs: 0, restarts: 0, bundles_out: 0, bundles_in: 0, elrs_drop: 0,
       total: { frames_out: 0, frames_in: 0, sent: 0, wr_bytes: 0, wr_resync: 0, back_drop: 0, no_peer: 0 }, peers: [] };
-    var z = role === 'Zentrale';
     var k = funkReset ? 0 : 1;
+    if (role === 'WM-Teilnehmer') {   // RC_Common 1.11.0: Teilnehmer an Wilhelm Meiers ESP-NOW-Master
+      var u = o.funkUid ? o.funkUid() : '';
+      return { role: role, name: o.name(), addr_nr: o.addr(), addr: '0x' + (0xC0 + o.addr()).toString(16).toUpperCase(),
+        mac: '24:6F:28:AA:10:01', id: 0, ch: u ? 1 : 3, pwr: c.pwr, rate: 10, back: c.back, connected: !!u, lost_ms: u ? 0 : 4200,
+        loss: u ? 1 : 0, rssi: u ? -52 : 0, conflict: false, dup_addr: false,
+        own: { ch_cable: 0, ch_funk: u ? 99 : 0, frames_out: u ? 8 : 0, frames_in: u ? 104 : 0, sent: u ? 99 : 0,
+          noack: 0, qfull: 0, senderr: 0, crc: 0, stale: 0, rate_drop: 0 },
+        elrs: u ? 1 : 0, restarts: 0, bundles_out: 61234 * k, bundles_in: 61240 * k, elrs_drop: 0,
+        wm: { uid: u, found: !!u, slot: u ? 0 : -1, valid: !!u, scan: !u, joins: u ? 1 : 0, missed: 0, bad: 0 },
+        total: { frames_out: 812 * k, frames_in: 7310 * k, sent: 640 * k, wr_bytes: 21456 * k, wr_resync: 0, back_drop: 0, no_peer: 0 },
+        peers: u ? [{ name: 'WM-Master (ELRS)', role: 'Zentrale', partner: true, addr: 'Platz 1 = 0xD0',
+          mac: '24:0A:C4:11:22:33', pps: 99, loss: 1, rssi: -52, alive: true, drops: 0, gap: 31, up: '4 min', bundle: true }] : [] };
+    }
+    var z = role === 'Zentrale';
     return { role: role, name: o.name(), addr_nr: o.addr(), addr: '0x' + (0xC0 + o.addr()).toString(16).toUpperCase(),
       mac: '24:6F:28:AA:10:01', id: c.id, ch: c.ch, pwr: c.pwr, rate: c.rate, back: c.back, connected: true, lost_ms: 0,
       loss: 0.2, rssi: -48, conflict: false, dup_addr: false,
@@ -53,6 +66,7 @@ PST.common = function (o) {
     funkSummary: function () {
       var role = o.funkRole ? o.funkRole() : null;
       if (!role) return null;
+      if (role === 'WM-Teilnehmer' && !(o.funkUid && o.funkUid())) return { role: role, connected: false, peers: 0, loss: 0, rssi: 0, conflict: false, dup_addr: false, elrs: 0 };
       return { role: role, connected: true, peers: 1, loss: 0.2, rssi: -48, conflict: false, dup_addr: false, elrs: 1 };
     }
   };
@@ -70,11 +84,13 @@ PST.funkLua = function (cfg, getMode, setMode) {
       luaSetFunk: function (i, v) { if (i === 0) cfg.id = v; if (i === 1) cfg.ch = v; if (i === 2) cfg.pwr = PWR[v]; if (i === 3) cfg.rate = RATE[v]; if (i === 4) cfg.back = !!v; }
     },
     views: {
-      luaShowFunkFolder: function (it, v) { var m = getMode(); v.name = m ? 'Funk (' + (m === 1 ? 'Zentrale' : 'Teilnehmer') + ', verbunden)' : 'Funk (aus)'; },
+      luaShowFunkFolder: function (it, v) { var m = getMode(); v.name = m ? 'Funk (' + ['', 'Zentrale', 'Teilnehmer', 'WM-Teilnehmer'][m] + ', verbunden)' : 'Funk (aus)'; },
       luaViewFunkSet: function (it, v) { if (!getMode()) v.hidden = true; },
+      luaViewFunkId: function (it, v) { if (!getMode() || getMode() === 3) v.hidden = true; },        // 1.11.0
+      luaViewFunkCh: function (it, v) { if (!getMode()) v.hidden = true; else if (getMode() === 3) v.name = 'Startkanal (Neustart)'; },
       luaViewFunkRate: function (it, v) { if (getMode() !== 1) v.hidden = true; },
-      luaViewFunkBack: function (it, v) { if (getMode() !== 2) v.hidden = true; },
-      luaViewFunkInfo: function (it, v) { v.text = getMode() ? '1 Gegenst. 0.2% -48dBm' : 'Funk aus'; }
+      luaViewFunkBack: function (it, v) { if (getMode() !== 2 && getMode() !== 3) v.hidden = true; },
+      luaViewFunkInfo: function (it, v) { var m = getMode(); v.text = m === 3 ? 'Platz 1 K1 ok' : (m ? '1 Gegenst. 0.2% -48dBm' : 'Funk aus'); }
     }
   };
 };

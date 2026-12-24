@@ -21,7 +21,8 @@ PST.register('mock_sound', function (variant, ctx) {
     adc: function () { return !!K.HAS_PORT_C; } });
   var common = PST.common({
     name: function () { return C.wifi.device; }, addr: function () { return C.settings.modul_adr; },
-    funkRole: function () { return boot.funk === 1 ? 'Zentrale' : (boot.funk === 2 ? 'Teilnehmer' : null); },
+    funkRole: function () { return boot.funk === 1 ? 'Zentrale' : (boot.funk === 2 ? 'Teilnehmer' : (boot.funk === 3 ? 'WM-Teilnehmer' : null)); },
+    funkUid: function () { return C.funk.uid || ''; },   // v0.30 WM-Master
     funkCfg: function () { return { id: C.funk.id, ch: C.funk.ch, pwr: C.funk.pwr, rate: C.funk.rate, back: !!C.funk.back }; },
     backupData: function () { return C; }
   });
@@ -67,6 +68,12 @@ PST.register('mock_sound', function (variant, ctx) {
       // Feldnamen wie handleApiConfigPost(): flach, Funk als funk_*
       var d = PST.parseBody(b), rest = {};
       if (d.leak_test != null) { leak.test(+d.leak_test); delete d.leak_test; }   // v0.21
+      if (d.funk_phrase) {   // v0.30: im Modul MD5 wie ELRS; hier nur fuer das Beispiel
+        var h = 0; for (var i = 0; i < d.funk_phrase.length; i++) h = (h * 31 + d.funk_phrase.charCodeAt(i)) >>> 0;
+        C.funk.uid = d.funk_phrase === 'Meine Bindphrase' ? '8f:34:b8:30:45:7a'
+          : [h >>> 24, (h >>> 16) & 255, (h >>> 8) & 255, h & 255, 0x45, 0x7a].map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join(':');
+        delete d.funk_phrase;
+      }
       Object.keys(d).forEach(function (k) { var f = /^funk_(.*)$/.exec(k); if (f) C.funk[f[1]] = +d[k]; else rest[k] = d[k]; });
       M.apply(JSON.stringify(rest));
       return PST.json({ ok: true });
@@ -116,7 +123,7 @@ PST.register('mock_sound', function (variant, ctx) {
       luaShowSettingsFolder: function (it, v) { v.name = 'Einstellungen (Adr ' + C.settings.modul_adr + ')'; },
       luaViewPortBaud: function (it, v) { if (!(it.arg ? C.settings.portc_role : C.settings.portb_role)) v.hidden = true; }
     }
-  }, PST.funkLua(funkCfg, function () { return C.funk.mode; }, function (v) { C.funk.mode = Math.min(v, 2); }));
+  }, PST.funkLua(funkCfg, function () { return C.funk.mode; }, function (v) { C.funk.mode = Math.min(v, 3); }));
   return {
     handle: handle, get: lua.get, set: lua.set, views: lua.views,
     deviceName: function () { return C.wifi.device; },
