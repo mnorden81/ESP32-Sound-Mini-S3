@@ -135,8 +135,9 @@ void soundMapClearUsers(const char* name) {
         if (strcasecmp(config.Sound_File[i], name) == 0) soundMapSet(i, "");
 }
 
-int soundListFiles(SoundFileInfo* out, int max) {
+int soundListFiles(SoundFileInfo* out, int max, bool* ok) {
     int n = 0;
+    if (ok) *ok = false;
     if (!soundStoreReady()) return 0;
     String root = soundStoreMount();
     DIR* d = opendir(root.c_str());
@@ -153,6 +154,7 @@ int soundListFiles(SoundFileInfo* out, int max) {
         n++;
     }
     closedir(d);
+    if (ok) *ok = true;
     // alphabetisch (Gross-/Kleinschreibung egal), einfaches Einfuegesortieren
     for (int i = 1; i < n; i++) {
         SoundFileInfo t = out[i];

@@ -64,7 +64,9 @@ void   soundMapClearUsers(const char* name);
 // opendir()/stat() (oeffnet keine Datei). Rueckgabe = Anzahl.
 static constexpr int SND_LIST_MAX = 48;
 struct SoundFileInfo { char name[SND_FILE_LEN]; uint32_t size; };
-int    soundListFiles(SoundFileInfo* out, int max);
+// ok (optional): true, wenn das Verzeichnis gelesen werden konnte (auch bei
+// 0 Dateien); false = Speicher fehlt oder belegt, Ergebnis nicht verwertbar.
+int    soundListFiles(SoundFileInfo* out, int max, bool* ok = nullptr);
 // Groesse einer Datei, false = nicht vorhanden
 bool   soundFileSize(const char* name, uint32_t& size);
 
