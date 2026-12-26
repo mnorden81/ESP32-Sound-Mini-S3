@@ -29,12 +29,13 @@ const char* funkRoleName(uint8_t role) {
     }
 }
 
-void funkUidText(const FunkConfig& c, char* out) {
-    if (!c.uidSet) { out[0] = 0; return; }
+void funkUidText(const FunkConfig& c, char* out, bool wm) {
+    if (!funkPhraseSet(c, wm)) { out[0] = 0; return; }
+    const uint8_t* uid = wm ? c.uid : c.ownUid;
     static const char hx[] = "0123456789abcdef";
     for (int i = 0; i < 6; i++) {
-        out[3 * i] = hx[c.uid[i] >> 4];
-        out[3 * i + 1] = hx[c.uid[i] & 15];
+        out[3 * i] = hx[uid[i] >> 4];
+        out[3 * i + 1] = hx[uid[i] & 15];
         out[3 * i + 2] = i < 5 ? ':' : 0;
     }
 }
@@ -59,6 +60,8 @@ void funkConfigLoad(Preferences& p, FunkConfig& c) {
     c.back   = p.getBool ("fkback", d.back);
     c.uidSet = p.getBytes("fkuid", c.uid, 6) == 6;   // 1.11.0
     if (!c.uidSet) memset(c.uid, 0, 6);
+    c.ownUidSet = p.getBytes("fkouid", c.ownUid, 6) == 6;   // 1.12.2: eigener Funk
+    if (!c.ownUidSet) memset(c.ownUid, 0, 6);
     funkConfigClamp(c);
 }
 void funkConfigSave(Preferences& p, const FunkConfig& c) {
@@ -69,6 +72,8 @@ void funkConfigSave(Preferences& p, const FunkConfig& c) {
     p.putBool ("fkback", c.back);
     if (c.uidSet) p.putBytes("fkuid", c.uid, 6);       // 1.11.0
     else if (p.isKey("fkuid")) p.remove("fkuid");
+    if (c.ownUidSet) p.putBytes("fkouid", c.ownUid, 6);  // 1.12.2
+    else if (p.isKey("fkouid")) p.remove("fkouid");
 }
 
 // ── Paketformat (gleich wie Funk-Bruecke v0.1.9, Version 1; seit 1.12.0
@@ -233,6 +238,12 @@ void FunkLink::setName(const char* name) {
 bool FunkLink::begin(uint8_t role, const FunkConfig& cfg, const char* name, uint8_t crsfAddr) {
     role_ = FUNK_AUS;
     if (role != FUNK_ZENTRALE && role != FUNK_TEILNEHMER && role != FUNK_WM) return false;
+    // 1.12.1: WM ohne Bindephrase gar nicht erst starten. Vorher liefen WLAN-STA,
+    // ESP-NOW und die Empfangsqueue schon an (~47 KB), bevor wmBegin() abbrach.
+    if (role == FUNK_WM && !cfg.uidSet) {
+        Serial.println("Funk WM: keine Bindephrase eingestellt, Funk bleibt aus");
+        return false;
+    }
     cfg_ = cfg;
     funkConfigClamp(cfg_);
     setName(name);
@@ -254,7 +265,7 @@ bool FunkLink::begin(uint8_t role, const FunkConfig& cfg, const char* name, uint
     role_ = role;
     startMs_ = lastSecMs_ = millis();
     Serial.printf("Funk: %s, %s %u, Kanal %u, %u dBm, MAC %02X:%02X:%02X:%02X:%02X:%02X\n",
-                  funkRoleName(role_), cfg_.uidSet ? "Bindephrase (Paket v2), Kennung ohne Wirkung" : "Kennung",
+                  funkRoleName(role_), cfg_.ownUidSet ? "Bindephrase (Paket v2), Kennung ohne Wirkung" : "Kennung",
                   cfg_.id, cfg_.ch, cfg_.pwr,
                   myMac_[0], myMac_[1], myMac_[2], myMac_[3], myMac_[4], myMac_[5]);
     return true;
@@ -909,7 +920,8 @@ void FunkLink::wmWorker() {
             esp_timer_start_once((esp_timer_handle_t)wmTimer_, wm_.waitUs(now));
         }
         // Kanalsuche: ohne Master alle 250 ms den naechsten Kanal (1-13),
-        // aber nicht, solange jemand am WLAN des Moduls haengt
+        // aber nicht, solange das WLAN des Moduls an ist (sonst springt der AP
+        // mit und Laptop/Handy verlieren die Verbindung). 1.12.1
         if (!wm_.hasMaster(now) && wmScanOk_ && !wmSubmitted_ && now - wmScanAt_ >= WM_SCAN_DWELL_US) {
             wmScanAt_ = now;
             uint8_t ch = wmCh_ >= 13 ? 1 : wmCh_ + 1;
@@ -929,9 +941,9 @@ void FunkLink::wmLoop() {
     }
     uint32_t now = millis();
     if (wm_.slot != WM_NO_SLOT && wmLastMs_) lastPartnerMs_ = wmLastMs_;
-    if (now - wmScanAllowMs_ >= 500) {   // WLAN-Gaeste? Dann Kanal nicht wechseln
+    if (now - wmScanAllowMs_ >= 500) {   // WLAN an? Dann Kanal nicht wechseln (1.12.1)
         wmScanAllowMs_ = now;
-        wmScanOk_ = !(WiFi.getMode() & WIFI_MODE_AP) || WiFi.softAPgetStationNum() == 0;
+        wmScanOk_ = !(WiFi.getMode() & WIFI_MODE_AP);
     }
     if (now - lastSecMs_ >= 1000) {
         lastSecMs_ += 1000;

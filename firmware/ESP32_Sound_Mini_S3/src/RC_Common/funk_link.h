@@ -12,7 +12,7 @@
 //
 // Alle Teile mit derselben Fahrzeug-Kennung und demselben Funkkanal bilden
 // ein Netz. Seit 1.12.0 optional statt der Kennung die UID aus einer
-// Bindephrase (cfg.uidSet, Paketkopf Version 2, siehe funk_bundle.h). Daten gehen direkt (Unicast mit Quittung und Wiederholung durch
+// Bindephrase (seit 1.12.2 cfg.ownUidSet, getrennt von der WM-Phrase cfg.uidSet; Paketkopf Version 2, siehe funk_bundle.h). Daten gehen direkt (Unicast mit Quittung und Wiederholung durch
 // den Funkchip) an jede bekannte Gegenstelle, ein Rundruf-Ping alle 200 ms
 // meldet Name, Rolle und CRSF-Adresse. Eine Zentrale spricht nur mit
 // Teilnehmern und Bruecken, ein Teilnehmer nur mit Zentrale und Bruecken.
@@ -69,10 +69,19 @@ struct FunkConfig {
     uint8_t pwr    = 20;    // Sendeleistung dBm (2..20)
     uint8_t rateMs = 10;    // Zentrale: Kanal-Frames hoechstens alle n ms (0 = alle)
     bool    back   = true;  // Teilnehmer: Rueckkanal (Lua, Telemetrie)
-    uint8_t uid[6] = {0};   // 1.11.0 FUNK_WM: ELRS-Bindungs-UID aus der Bindephrase;
-                            // 1.12.0: gesetzt gilt sie auch fuer Zentrale/Teilnehmer statt der Kennung
+    uint8_t uid[6] = {0};   // 1.11.0 FUNK_WM: ELRS-Bindungs-UID aus der Bindephrase
     bool    uidSet = false;
+    uint8_t ownUid[6] = {0};   // 1.12.2: eigene, optionale Bindephrase fuer Zentrale/Teilnehmer
+    bool    ownUidSet = false; // (gesetzt gilt sie statt der Kennung); getrennt von der WM-Phrase
 };
+
+// 1.12.2: Bindephrase je Betriebsart - wm = WM-Master (uid), sonst eigener Funk (ownUid)
+inline void funkSetPhraseUid(FunkConfig& c, bool wm, const uint8_t* u) {
+    uint8_t* d = wm ? c.uid : c.ownUid;
+    for (int i = 0; i < 6; i++) d[i] = u ? u[i] : 0;
+    (wm ? c.uidSet : c.ownUidSet) = (u != nullptr);
+}
+inline bool funkPhraseSet(const FunkConfig& c, bool wm) { return wm ? c.uidSet : c.ownUidSet; }
 
 // Auswahllisten fuer Lua/WebUI
 static constexpr uint8_t FUNK_PWR_COUNT  = 6;
@@ -89,8 +98,9 @@ const char* funkRoleName(uint8_t role);
 #include "funk_bundle.h"   // 1.10.0: Buendel und ELRS-Link-Status
 #include "funk_wm.h"       // 1.11.0: Wilhelms ESP-NOW-Master (v5, 1.11.1: v6)
 
-// UID als Text "8f:34:b8:30:45:7a" (out mind. 18 Byte), "" ohne UID
-void funkUidText(const FunkConfig& c, char* out);
+// UID als Text "8f:34:b8:30:45:7a" (out mind. 18 Byte), "" ohne UID.
+// 1.12.2: wm = false liefert die UID des eigenen Funks
+void funkUidText(const FunkConfig& c, char* out, bool wm = true);
 
 #if defined(ARDUINO) && defined(ESP32)
 #include <Arduino.h>
@@ -192,7 +202,7 @@ private:
     void radioRestart(const char* why);
     bool isPartner(const Peer& p) const;
     // 1.12.0: eigene UID aus der Bindephrase, nullptr = Kennung gilt
-    const uint8_t* myUid() const { return cfg_.uidSet ? cfg_.uid : nullptr; }
+    const uint8_t* myUid() const { return cfg_.ownUidSet ? cfg_.ownUid : nullptr; }   // 1.12.2: eigene Phrase
     bool reachable(const Peer& p, uint32_t now) const;
     Peer* findPeer(const uint8_t* mac, bool create);
     void peerRegister(Peer& p);

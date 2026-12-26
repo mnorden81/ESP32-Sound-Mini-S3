@@ -89,7 +89,7 @@
 #include "mem_info.h"
 #include "sound_map.h"
 
-uint16_t Version = 32; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
+uint16_t Version = 33; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
 char versionString[6];
 // Port C (GPS) kann beim Mini nicht mit Port A kollidieren (CRSF-only). Die
 // Variable bleibt, weil die Weboberflaeche sie im Debug-JSON meldet.
@@ -495,7 +495,7 @@ static void luaViewFunkRate(uint8_t, LuaView& v, char*) { if (config.FunkMode !=
 // v0.30: beim WM-Master gilt die Bindephrase statt der Kennung, der Kanal ist nur der Startkanal der Suche
 static void luaViewFunkId(uint8_t, LuaView& v, char*) {
     if (config.FunkMode == 0 || config.FunkMode == 3) v.hidden = true;
-    else if (config.Funk.uidSet) v.name = "Kennung (Phrase gilt)";   // v0.31: Bindephrase statt Kennung
+    else if (config.Funk.ownUidSet) v.name = "Kennung (Phrase gilt)";   // v0.31: Bindephrase statt Kennung
 }
 static void luaViewFunkCh(uint8_t, LuaView& v, char*) {
     if (config.FunkMode == 0) v.hidden = true;
@@ -893,7 +893,11 @@ void setup() {
     // Port A: CRSF, v0.14 wahlweise mit Funk. Der Funk startet hier, also
     // vor dem WLAN-AP und vor den Sound-Puffern (freier Heap).
     FunkMode_boot = config.FunkMode;
-    if (FunkMode_boot == 2 || FunkMode_boot == 3) {
+    // v0.33: WM-Master ohne Bindephrase -> kein Funk (spart ~47 KB), CRSF ueber
+    // Port A, damit Lua und WebUI erreichbar bleiben (wie Sound-Basis v7.52)
+    const bool wmOhnePhrase = (FunkMode_boot == 3 && !config.Funk.uidSet);
+    if (wmOhnePhrase) Serial.println("WM-Master ohne Bindephrase: Funk aus, CRSF ueber Kabel (Bindephrase im WebUI eintragen)");
+    if (FunkMode_boot == 2 || (FunkMode_boot == 3 && !wmOhnePhrase)) {
         // Teilnehmer: CRSF nur aus dem Funk, Port A bleibt frei.
         // v0.30: 3 = Teilnehmer am ESP-NOW-Master von Wilhelm Meier (Bindephrase im WebUI)
         if (!funk.begin(FunkMode_boot == 3 ? FUNK_WM : FUNK_TEILNEHMER, config.Funk, config.Device_Name, crsfAddrFromWM()))
