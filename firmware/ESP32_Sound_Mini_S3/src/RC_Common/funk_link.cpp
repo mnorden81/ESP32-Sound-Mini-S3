@@ -733,7 +733,7 @@ String FunkLink::statusJson() const {
     return j;
 }
 
-// ── 1.11.0 FUNK_WM: Teilnehmer an Wilhelm Meiers ESP-NOW-Master (v5) ────
+// ── 1.11.0 FUNK_WM: Teilnehmer an Wilhelm Meiers ESP-NOW-Master (v5, seit 1.11.1 auch v6)
 static constexpr int      WM_PKTQ_LEN   = 6;
 static constexpr int      WM_FRAMEQ_LEN = 24;
 
@@ -792,7 +792,7 @@ bool FunkLink::wmBegin() {
     radioStart();
     char u[18];
     funkUidText(cfg_, u);
-    Serial.printf("Funk: WM-Teilnehmer (Protokoll v5), UID %s, Start Kanal %u, %u dBm, MAC %02X:%02X:%02X:%02X:%02X:%02X\n",
+    Serial.printf("Funk: WM-Teilnehmer (Protokoll v5/v6), UID %s, Start Kanal %u, %u dBm, MAC %02X:%02X:%02X:%02X:%02X:%02X\n",
                   u, (unsigned)wmCh_, cfg_.pwr, myMac_[0], myMac_[1], myMac_[2], myMac_[3], myMac_[4], myMac_[5]);
     return true;
 }

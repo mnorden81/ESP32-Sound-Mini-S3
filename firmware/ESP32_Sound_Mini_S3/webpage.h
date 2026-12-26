@@ -326,7 +326,7 @@ Sounds und Konfigurations-Backups liegen im Flash des Moduls.
 <option value="0">Kabel (ohne Funk)</option>
 <option value="1">Kabel + Funk (Zentrale)</option>
 <option value="2">Funk (Teilnehmer)</option>
-<option value="3">Funk (WM-Master, ESP-NOW v5)</option>
+<option value="3">Funk (WM-Master, ESP-NOW v5/v6)</option>
 </select>
 </div>
 <div id="fk-rows">
@@ -810,7 +810,7 @@ document.getElementById('fk-row-uid').style.display=m===3?'':'none';
 document.getElementById('fk-lbl-ch').textContent=m===3?'Startkanal (Suche)':'Funkkanal';
 document.getElementById('fk-help').textContent=m===1
 ?'Zentrale: Kanaele kommen vom Empfaenger am Kabel und gehen zusaetzlich in den Funk. Pro Fahrzeug genau eine Zentrale.'
-:m===3?'WM-Master: Der ELRS-Empfaenger mit Wilhelm Meiers ESP-NOW-Master (ELRS-Fork, Protokoll v5) schickt Kanaele und Lua direkt per Funk. Bindephrase wie beim Empfaenger eintragen. Den Kanal sucht das Modul selbst (Vorgabe beim Master: Kanal 1). Bis zu 4 Module je Master, der Kabel-Eingang (Port A) bleibt frei.'
+:m===3?'WM-Master: Der ELRS-Empfaenger mit Wilhelm Meiers ESP-NOW-Master (ELRS-Fork, Protokoll v5/v6) schickt Kanaele und Lua direkt per Funk. Bindephrase wie beim Empfaenger eintragen. Den Kanal sucht das Modul selbst (Vorgabe beim Master: Kanal 1). Bis zu 4 Module je Master, der Kabel-Eingang (Port A) bleibt frei.'
 :m===2?'Teilnehmer: Kanaele kommen aus dem Funk, der Kabel-Eingang (Port A) bleibt frei. Kennung und Kanal wie bei der Zentrale einstellen.'
 :'Ohne Funk: Kanaele nur vom Kabel (Port A).';
 }

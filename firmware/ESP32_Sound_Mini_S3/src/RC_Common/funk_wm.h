@@ -1,5 +1,5 @@
 // funk_wm.h - RC_Common (seit 1.11.0): Teilnehmer am ESP-NOW-Master von
-// Wilhelm Meier (wimalopaan), Protokoll v5.
+// Wilhelm Meier (wimalopaan), Protokoll v5 und (seit 1.11.1) v6.
 //
 // Wilhelms ELRS-Fork (github.com/wimalopaan/ExpressLRS, Zweig
 // wmextensions, -DWMESPNOW) macht den ELRS-Empfaenger selbst zum
@@ -9,9 +9,17 @@
 // Dieses Modul nimmt als ein solcher Slave teil. Nachgebaut nach
 // src/lib/EspNowLink (EspNowProtocol, EspNowSlaveLink) und wmucpp
 // boards/esp32/multiswitch/main/espnow_slave.cpp, Stand 2026-12-22.
+// v6 (Wilhelm ab 2026-12-25, docs/ESP-NOW-Protokoll.adoc) hat dasselbe
+// Paketformat; neu sind nur Bits im Flag-Byte (Offset 16) und ein
+// Steuer-Platz 3 fuer seine PC-Bridge. Der Master hat dann nur noch 3
+// Empfaenger-Plaetze (0-2). Wir verstehen v5 und v6 und antworten in der
+// Version des Masters.
 //
 // Paket (alle Zahlen little endian):
-//   'E','N',5, Art, UID[6], Sitzung[4], Folgenummer[2], Kanaele-gueltig[1]
+//   'E','N',5|6, Art, UID[6], Sitzung[4], Folgenummer[2], Flags[1]
+//   Flags: Bit 0 Kanaele gueltig; nur v6: Bit 1 Rolle Steuerung (bei uns
+//   immer 0 = Empfaenger), Bit 2 Suche: Steuer-Platz frei, Bit 3 Suche:
+//   nur Steuer-Slaves (dann melden wir uns nicht an), Bits 4-7 frei = 0
 //   Art 1 Abfrage  (Master -> Slave, Unicast): + Platz, Kanalmaske[2],
 //                   dann RC-Frame 0x16 und weitere CRSF-Frames
 //   Art 2 Antwort  (Slave -> Master, Unicast): + Master-MAC[6], Platz,
@@ -30,7 +38,13 @@
 #include <stddef.h>
 #include <string.h>
 
-static constexpr uint8_t  WM_VERSION          = 5;
+static constexpr uint8_t  WM_VERSION          = 5;      // aeltester verstandener Stand
+static constexpr uint8_t  WM_VERSION_V6       = 6;      // 1.11.1: Wilhelm ab 2026-12-25
+static constexpr uint8_t  WM_V6_CONTROL_SLOT  = 3;      // v6: Platz der PC-Bridge
+static constexpr uint8_t  WM_FLAG_VALID       = 0x01;
+static constexpr uint8_t  WM_FLAG_CONTROL     = 0x02;   // v6, Antwort/Anmeldung
+static constexpr uint8_t  WM_FLAG_CTRL_FREE   = 0x04;   // v6, nur Suche
+static constexpr uint8_t  WM_FLAG_CTRL_ONLY   = 0x08;   // v6, nur Suche
 static constexpr uint8_t  WM_MAX_SLAVES       = 4;
 static constexpr uint8_t  WM_NO_SLOT          = 0xFF;
 static constexpr uint8_t  WM_KIND_CYCLE       = 1;
@@ -85,6 +99,7 @@ inline uint32_t wmRead32(const uint8_t* p) {
 // Abfrage oder Suche vom Master
 struct WmPoll {
     uint8_t        kind = 0;
+    uint8_t        version = WM_VERSION;   // 5 oder 6, so wird geantwortet
     uint32_t       session = 0;
     uint16_t       seq = 0;
     bool           valid = false;     // Master hat gueltige Kanaele (ELRS-Link steht)
@@ -95,24 +110,35 @@ struct WmPoll {
 };
 
 // Prueft ein Paket wie Wilhelms decodePacket(), nimmt aber nur Abfrage und
-// Suche an (Antworten anderer Slaves interessieren hier nicht).
+// Suche an (Antworten anderer Slaves interessieren hier nicht). Bei v6
+// werden ausserdem Suchen "nur Steuer-Slaves" und Abfragen an den
+// Steuer-Platz 3 verworfen, wie in seinem EspNowSlaveLink::receive().
 inline bool wmDecodePoll(const uint8_t* src, const uint8_t* d, size_t n,
                          const uint8_t uid[6], const uint8_t ownMac[6], WmPoll& out) {
     static const uint8_t zero[6] = {0, 0, 0, 0, 0, 0};
     if (!d || n < WM_HEADER || n > WM_MAX_PACKET) return false;
-    if (d[0] != 'E' || d[1] != 'N' || d[2] != WM_VERSION) return false;
+    if (d[0] != 'E' || d[1] != 'N' || (d[2] != WM_VERSION && d[2] != WM_VERSION_V6)) return false;
     if (memcmp(d + 4, uid, 6) != 0) return false;
     if (!memcmp(src, zero, 6) || (src[0] & 1) || !memcmp(src, ownMac, 6)) return false;
     WmPoll p;
     p.kind    = d[3];
+    p.version = d[2];
     p.session = wmRead32(d + 10);
     p.seq     = wmRead16(d + 14);
     p.valid   = (d[16] & 1) != 0;
+    if (p.version == WM_VERSION_V6) {
+        uint8_t f = d[16];
+        if (f & 0xF0) return false;                                   // reserviert
+        if (f & WM_FLAG_CONTROL) return false;                        // nie vom Master
+        if (p.kind != WM_KIND_DISCOVERY && (f & (WM_FLAG_CTRL_FREE | WM_FLAG_CTRL_ONLY))) return false;
+        if (p.kind == WM_KIND_DISCOVERY && (f & WM_FLAG_CTRL_ONLY)) return false;   // nicht fuer Empfaenger
+    }
     size_t off = WM_HEADER;
     if (p.kind == WM_KIND_DISCOVERY) {
         if (n != WM_HEADER) return false;
     } else if (p.kind == WM_KIND_CYCLE) {
         if (n < WM_CYCLE_HEADER + 26 || d[WM_HEADER] >= WM_MAX_SLAVES) return false;
+        if (p.version == WM_VERSION_V6 && d[WM_HEADER] == WM_V6_CONTROL_SLOT) return false;
         p.slot = d[WM_HEADER];
         p.mask = wmRead16(d + WM_HEADER + 1);
         if (p.valid != (p.mask != 0)) return false;
@@ -130,9 +156,11 @@ inline bool wmDecodePoll(const uint8_t* src, const uint8_t* d, size_t n,
 
 // Kopf einer Antwort (slot gesetzt) bzw. Anmeldung (WM_NO_SLOT) schreiben.
 // out braucht WM_REPLY_HEADER Byte, Ergebnis = Kopflaenge.
+// version = Version des Masters (5 oder 6); Rolle ist immer Empfaenger.
 inline size_t wmWriteReplyHeader(uint8_t* out, const uint8_t uid[6], uint32_t session, uint16_t seq,
-                                 bool valid, const uint8_t master[6], uint8_t slot) {
-    out[0] = 'E'; out[1] = 'N'; out[2] = WM_VERSION;
+                                 bool valid, const uint8_t master[6], uint8_t slot,
+                                 uint8_t version = WM_VERSION) {
+    out[0] = 'E'; out[1] = 'N'; out[2] = version;
     out[3] = slot == WM_NO_SLOT ? WM_KIND_JOIN : WM_KIND_REPLY;
     memcpy(out + 4, uid, 6);
     for (int i = 0; i < 4; i++) out[10 + i] = (uint8_t)(session >> (8 * i));
@@ -182,6 +210,7 @@ struct WmSlave {
     bool     masterSeen = false;
     uint32_t session = 0;
     uint16_t seq = 0;
+    uint8_t  version = WM_VERSION;   // 1.11.1: Protokoll des Masters (5/6)
     uint8_t  slot = WM_NO_SLOT;
     bool     valid = false;          // letzte Abfrage hatte gueltige Kanaele
     uint32_t lastMaster = 0, lastCycle = 0;
@@ -251,7 +280,7 @@ struct WmSlave {
         if (!wmDecodePoll(src, d, n, uid, own, p)) return 0;
         expire(now);
         if (hasMaster(now) && memcmp(src, master, 6) != 0) return 0;        // fremder Master
-        bool same = masterSeen && !memcmp(src, master, 6) && session == p.session;
+        bool same = masterSeen && !memcmp(src, master, 6) && session == p.session && version == p.version;
         if (same && (int16_t)(p.seq - seq) <= 0) return 0;                  // alt/doppelt
         uint8_t newSlot = (same && p.kind == WM_KIND_DISCOVERY) ? slot : p.slot;
         int res = (!same || newSlot != slot) ? 2 : 1;
@@ -261,6 +290,7 @@ struct WmSlave {
         masterSeen = true;
         session = p.session;
         seq = p.seq;
+        version = p.version;
         lastMaster = now;
         slot = newSlot;
         replyDue = false;
@@ -301,7 +331,7 @@ struct WmSlave {
     bool joining() const { return slot == WM_NO_SLOT; }
     size_t header(uint8_t* out) {
         if (slot == WM_NO_SLOT) joins++;
-        return wmWriteReplyHeader(out, uid, session, seq, valid, master, slot);
+        return wmWriteReplyHeader(out, uid, session, seq, valid, master, slot, version);
     }
 };
 

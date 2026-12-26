@@ -85,7 +85,7 @@ void    funkConfigClamp(FunkConfig& c);
 const char* funkRoleName(uint8_t role);
 
 #include "funk_bundle.h"   // 1.10.0: Buendel und ELRS-Link-Status
-#include "funk_wm.h"       // 1.11.0: Wilhelms ESP-NOW-Master (v5)
+#include "funk_wm.h"       // 1.11.0: Wilhelms ESP-NOW-Master (v5, 1.11.1: v6)
 
 // UID als Text "8f:34:b8:30:45:7a" (out mind. 18 Byte), "" ohne UID
 void funkUidText(const FunkConfig& c, char* out);

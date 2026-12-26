@@ -89,7 +89,7 @@
 #include "mem_info.h"
 #include "sound_map.h"
 
-uint16_t Version = 30; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
+uint16_t Version = 31; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
 char versionString[6];
 // Port C (GPS) kann beim Mini nicht mit Port A kollidieren (CRSF-only). Die
 // Variable bleibt, weil die Weboberflaeche sie im Debug-JSON meldet.
@@ -163,7 +163,7 @@ CRSF crsf;       // Port A - der Haupt-RC-Bus; mit Port B/C = CRSF zugleich Rout
 // FunkMode_boot 1 = Zentrale: CRSF vom Kabel (Port A) geht zusaetzlich in
 // den Funk (Router-Port D). 2 = Teilnehmer: CRSF kommt nur aus dem Funk,
 // Port A bleibt frei, Port B/C geben weiter. 3 = Teilnehmer am ESP-NOW-
-// Master von Wilhelm Meier (v0.30, ELRS-Fork, Protokoll v5). Wirkt nach Neustart.
+// Master von Wilhelm Meier (v0.30, ELRS-Fork, Protokoll v5, ab v0.31 auch v6). Wirkt nach Neustart.
 FunkLink funk;              // auch in WebServerManager.cpp
 uint8_t  FunkMode_boot = 0;
 #define MWset       0x01
