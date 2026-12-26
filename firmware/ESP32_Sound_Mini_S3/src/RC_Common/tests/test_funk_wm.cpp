@@ -1,8 +1,8 @@
 /*
- * tests/test_funk_wm.cpp  -  RC_Common 1.11.0
+ * tests/test_funk_wm.cpp  -  RC_Common 1.11.1
  *
  * Unity-Tests fuer funk_wm.h (ohne ESP32): Teilnehmer am ESP-NOW-Master
- * von Wilhelm Meier (Protokoll v5). Die Pakete werden hier so gebaut wie
+ * von Wilhelm Meier (Protokoll v5 und v6). Die Pakete werden hier so gebaut wie
  * in seinem EspNowProtocol.cpp (writeMasterHeader + packChannels).
  * Start mit:  sh RC_Common/tests/run_tests.sh
  */
@@ -23,8 +23,10 @@ static const uint8_t OTHER[6]  = {0x24, 0x0a, 0xc4, 0x44, 0x55, 0x66};
 
 static void put32(std::vector<uint8_t>& v, uint32_t x) { for (int i = 0; i < 4; i++) v.push_back((uint8_t)(x >> (8 * i))); }
 
+static uint8_t g_ver = 5;   // Protokoll der gebauten Pakete
+
 static std::vector<uint8_t> header(uint8_t kind, uint32_t session, uint16_t seq, bool valid) {
-    std::vector<uint8_t> v = {'E', 'N', 5, kind};
+    std::vector<uint8_t> v = {'E', 'N', g_ver, kind};
     v.insert(v.end(), UID, UID + 6);
     put32(v, session);
     v.push_back((uint8_t)seq); v.push_back((uint8_t)(seq >> 8));
@@ -213,6 +215,75 @@ static void test_poll_loss() {
     TEST_ASSERT_EQUAL_UINT32(m, s.pollsMissed);
 }
 
+// 1.11.1: Protokoll v6 (Wilhelm ab 2026-12-25)
+static void test_v6() {
+    g_ver = 6;
+    WmSlave s;
+    s.reset(UID, OWN, 777);
+    WmPoll p;
+    uint32_t t = 2000000;
+    // Suche "nur Steuer-Slaves" (Flag 0x08) wird ignoriert, nie Anmeldung
+    for (uint16_t seq = 1; seq < 40; seq++) {
+        auto d = header(4, 42, seq, false);
+        d[16] = WM_FLAG_CTRL_FREE | WM_FLAG_CTRL_ONLY;
+        t += 10000;
+        TEST_ASSERT_EQUAL_INT(0, s.accept(MASTER, d.data(), d.size(), t, p));
+    }
+    TEST_ASSERT_FALSE(s.masterSeen);
+    // Reservierte Bits und Rollen-Bit vom Master: verworfen
+    auto bad = header(4, 42, 50, false); bad[16] = 0x10;
+    TEST_ASSERT_FALSE(wmDecodePoll(MASTER, bad.data(), bad.size(), UID, OWN, p));
+    bad[16] = WM_FLAG_CONTROL;
+    TEST_ASSERT_FALSE(wmDecodePoll(MASTER, bad.data(), bad.size(), UID, OWN, p));
+    // Abfrage mit Such-Flag: verworfen
+    auto cb = cycle(42, 51, 0, 0xFFFF); cb[16] |= WM_FLAG_CTRL_FREE;
+    TEST_ASSERT_FALSE(wmDecodePoll(MASTER, cb.data(), cb.size(), UID, OWN, p));
+    // Abfrage an den Steuer-Platz 3: nicht fuer uns
+    auto c3 = cycle(42, 52, 3, 0xFFFF);
+    TEST_ASSERT_FALSE(wmDecodePoll(MASTER, c3.data(), c3.size(), UID, OWN, p));
+    // Normale Suche mit "Steuer-Platz frei" (0x04): Anmeldung in v6
+    int joins = 0;
+    for (uint16_t seq = 60; seq < 120 && !joins; seq++) {
+        auto d = header(4, 42, seq, false);
+        d[16] = WM_FLAG_CTRL_FREE;
+        t += 10000;
+        TEST_ASSERT_TRUE(s.accept(MASTER, d.data(), d.size(), t, p) > 0);
+        TEST_ASSERT_EQUAL_UINT8(6, p.version);
+        if (s.replyDue) {
+            uint8_t h[WM_REPLY_HEADER];
+            s.header(h);
+            TEST_ASSERT_EQUAL_UINT8(6, h[2]);
+            TEST_ASSERT_EQUAL_UINT8(WM_KIND_JOIN, h[3]);
+            TEST_ASSERT_EQUAL_HEX8(0, h[16] & WM_FLAG_CONTROL);   // Rolle Empfaenger
+            joins++;
+            s.replyDue = false;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(1, joins);
+    auto c = cycle(42, 300, 1, 0xFFFF);
+    t += 10000;
+    TEST_ASSERT_EQUAL_INT(2, s.accept(MASTER, c.data(), c.size(), t, p));
+    TEST_ASSERT_TRUE(s.connected(t));
+    uint8_t h[WM_REPLY_HEADER];
+    s.header(h);
+    TEST_ASSERT_EQUAL_UINT8(6, h[2]);
+    TEST_ASSERT_EQUAL_UINT8(WM_KIND_REPLY, h[3]);
+    TEST_ASSERT_EQUAL_UINT8(1, h[WM_HEADER + 6]);
+    TEST_ASSERT_EQUAL_HEX8(WM_FLAG_VALID, h[16]);
+    // Unbekannte Version 7: verworfen
+    g_ver = 7;
+    auto v7 = cycle(42, 301, 1, 0xFFFF);
+    TEST_ASSERT_FALSE(wmDecodePoll(MASTER, v7.data(), v7.size(), UID, OWN, p));
+    // v5 bleibt verstanden, Antwort dann wieder in v5
+    g_ver = 5;
+    WmSlave s5;
+    s5.reset(UID, OWN, 1);
+    auto c5 = cycle(9, 10, 0, 0xFFFF);
+    TEST_ASSERT_EQUAL_INT(2, s5.accept(MASTER, c5.data(), c5.size(), 5000000, p));
+    s5.header(h);
+    TEST_ASSERT_EQUAL_UINT8(5, h[2]);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_md5_and_uid);
@@ -221,6 +292,7 @@ int main() {
     RUN_TEST(test_window_and_timeout);
     RUN_TEST(test_frames);
     RUN_TEST(test_poll_loss);
+    RUN_TEST(test_v6);
     return UNITY_END();
 }
 

@@ -326,11 +326,11 @@ Sounds und Konfigurations-Backups liegen im Flash des Moduls.
 <option value="0">Kabel (ohne Funk)</option>
 <option value="1">Kabel + Funk (Zentrale)</option>
 <option value="2">Funk (Teilnehmer)</option>
-<option value="3">Funk (WM-Master, ESP-NOW v5)</option>
+<option value="3">Funk (WM-Master, ESP-NOW v5/v6)</option>
 </select>
 </div>
 <div id="fk-rows">
-<div class="row" id="fk-row-phrase" style="display:none"><span class="lbl">ELRS-Bindephrase</span><input type="text" id="fk-phrase" maxlength="100" placeholder="wie beim Empf&auml;nger" autocomplete="off" style="flex:1;min-width:140px"><button class="btn btn-s" onclick="saveFunkPhrase()">&Uuml;bernehmen</button></div>
+<div class="row" id="fk-row-phrase" style="display:none"><span class="lbl">ELRS-Bindephrase</span><input type="text" id="fk-phrase" maxlength="100" placeholder="wie beim Empf&auml;nger" autocomplete="off" style="flex:1;min-width:140px"><button class="btn btn-s" onclick="saveFunkPhrase()">&Uuml;bernehmen</button><button class="btn btn-s" id="fk-phrase-del" onclick="delFunkPhrase()">L&ouml;schen</button></div>
 <div class="row" id="fk-row-uid" style="display:none"><span class="lbl">Bindungs-UID</span><span style="font-family:var(--mono)" id="fk-uid">-</span></div>
 <div class="row" id="fk-row-id"><span class="lbl">Fahrzeug-Kennung</span><input type="number" id="fk-id" min="1" max="255" style="width:90px"></div>
 <div class="row"><span class="lbl" id="fk-lbl-ch">Funkkanal</span><select id="fk-ch"></select></div>
@@ -795,7 +795,7 @@ if(!s.options.length) for(var c=1;c<=13;c++) s.add(new Option('Kanal '+c+([1,6,1
 sv('fk-mode',f.mode);
 funkModeCfg=f.mode;
 sv('fk-id',f.id); sv('fk-ch',f.ch); sv('fk-pwr',f.pwr); sv('fk-rate',f.rate); sv('fk-back',f.back?1:0);
-document.getElementById('fk-uid').textContent=f.uid||'keine (Bindephrase eintragen)';
+document.getElementById('fk-uid').textContent=f.uid||'keine (Kennung gilt; WM-Master braucht sie)';
 document.getElementById('tab-btn-funk').style.display=f.boot?'':'none';
 onFunkMode();
 }
@@ -805,14 +805,23 @@ document.getElementById('fk-rows').style.display=m?'':'none';
 document.getElementById('fk-row-rate').style.display=m===1?'':'none';
 document.getElementById('fk-row-back').style.display=(m===2||m===3)?'':'none';
 document.getElementById('fk-row-id').style.display=m===3?'none':'';
-document.getElementById('fk-row-phrase').style.display=m===3?'':'none';
-document.getElementById('fk-row-uid').style.display=m===3?'':'none';
+document.getElementById('fk-row-phrase').style.display=m?'':'none';   // v0.31: auch Zentrale/Teilnehmer (optional)
+document.getElementById('fk-row-uid').style.display=m?'':'none';
+document.getElementById('fk-phrase-del').style.display=m===3?'none':'';
 document.getElementById('fk-lbl-ch').textContent=m===3?'Startkanal (Suche)':'Funkkanal';
 document.getElementById('fk-help').textContent=m===1
 ?'Zentrale: Kanaele kommen vom Empfaenger am Kabel und gehen zusaetzlich in den Funk. Pro Fahrzeug genau eine Zentrale.'
-:m===3?'WM-Master: Der ELRS-Empfaenger mit Wilhelm Meiers ESP-NOW-Master (ELRS-Fork, Protokoll v5) schickt Kanaele und Lua direkt per Funk. Bindephrase wie beim Empfaenger eintragen. Den Kanal sucht das Modul selbst (Vorgabe beim Master: Kanal 1). Bis zu 4 Module je Master, der Kabel-Eingang (Port A) bleibt frei.'
+:m===3?'WM-Master: Der ELRS-Empfaenger mit Wilhelm Meiers ESP-NOW-Master (ELRS-Fork, Protokoll v5/v6) schickt Kanaele und Lua direkt per Funk. Bindephrase wie beim Empfaenger eintragen. Den Kanal sucht das Modul selbst (Vorgabe beim Master: Kanal 1). Bis zu 4 Module je Master, der Kabel-Eingang (Port A) bleibt frei.'
 :m===2?'Teilnehmer: Kanaele kommen aus dem Funk, der Kabel-Eingang (Port A) bleibt frei. Kennung und Kanal wie bei der Zentrale einstellen.'
 :'Ohne Funk: Kanaele nur vom Kabel (Port A).';
+if(m===1||m===2) document.getElementById('fk-help').textContent+=' Optional: Mit Bindephrase (z. B. dieselbe wie bei ELRS) zaehlt statt der Kennung die UID daraus; dann bei allen Teilen dieselbe Phrase eintragen, auch am CRSF-Link.';
+}
+function delFunkPhrase(){   // v0.31: Bindephrase entfernen, dann gilt wieder die Kennung
+xpost('/api/config',{funk_phrase_clear:1},function(){
+var h=document.getElementById('fk-hint');
+h.textContent='Bindephrase geloescht, es gilt wieder die Kennung (nach einem Neustart).'; h.style.color='var(--green)';
+loadConfig();
+});
 }
 function saveFunkPhrase(){   // WM-Master: UID rechnet das Modul (MD5 wie ELRS), die Phrase wird nicht gespeichert
 var ph=document.getElementById('fk-phrase').value;
