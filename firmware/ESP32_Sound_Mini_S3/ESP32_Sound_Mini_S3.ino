@@ -493,7 +493,10 @@ static void luaShowFunkFolder(uint8_t, LuaView& v, char* buf) {
 static void luaViewFunkSet(uint8_t, LuaView& v, char*)  { if (config.FunkMode == 0) v.hidden = true; }
 static void luaViewFunkRate(uint8_t, LuaView& v, char*) { if (config.FunkMode != 1) v.hidden = true; }
 // v0.30: beim WM-Master gilt die Bindephrase statt der Kennung, der Kanal ist nur der Startkanal der Suche
-static void luaViewFunkId(uint8_t, LuaView& v, char*) { if (config.FunkMode == 0 || config.FunkMode == 3) v.hidden = true; }
+static void luaViewFunkId(uint8_t, LuaView& v, char*) {
+    if (config.FunkMode == 0 || config.FunkMode == 3) v.hidden = true;
+    else if (config.Funk.uidSet) v.name = "Kennung (Phrase gilt)";   // v0.31: Bindephrase statt Kennung
+}
 static void luaViewFunkCh(uint8_t, LuaView& v, char*) {
     if (config.FunkMode == 0) v.hidden = true;
     else if (config.FunkMode == 3) v.name = "Startkanal (Neustart)";

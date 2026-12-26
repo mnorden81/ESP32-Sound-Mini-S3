@@ -71,7 +71,8 @@ void funkConfigSave(Preferences& p, const FunkConfig& c) {
     else if (p.isKey("fkuid")) p.remove("fkuid");
 }
 
-// ── Paketformat (gleich wie Funk-Bruecke v0.1.9, Version 1) ─────────────
+// ── Paketformat (gleich wie Funk-Bruecke v0.1.9, Version 1; seit 1.12.0
+//    Version 2 mit Bindephrase-UID, siehe funkWriteHdr() in funk_bundle.h) ─
 enum : uint8_t { PKT_DATA = 1, PKT_PING = 2, PKT_PONG = 3, PKT_BUNDLE = 4 };   // 4 seit 1.10.0
 struct __attribute__((packed)) PktHdr {
     uint8_t  magic0, magic1;   // 'P','F'
@@ -93,7 +94,7 @@ static constexpr uint32_t GAP_MS       = 200;    // Aussetzer
 static constexpr uint32_t ALIVE_MS     = 500;    // "verbunden"
 static constexpr uint32_t REACH_MS     = 1000;   // noch Daten hinschicken
 static constexpr int      RXQ_LEN      = 16;
-static constexpr int      RXQ_DATA     = 7 + FUNK_BUNDLE_MAX;   // Kopf 7 + Buendel (1.10.0)
+static constexpr int      RXQ_DATA     = FUNK_HDR_MAX + FUNK_BUNDLE_MAX;   // Kopf + Buendel
 static constexpr uint32_t ACK_WAIT_MS  = 200;    // Selbstheilung: Quittung ausgeblieben
 static constexpr uint16_t ERR_RUN_MAX  = 50;     //   bzw. so oft hintereinander Sendefehler
 
@@ -143,8 +144,7 @@ void FunkLink::onRecvRaw(const uint8_t* mac, const uint8_t* data, int len, int8_
         return;
     }
     if (len < (int)sizeof(PktHdr) || len > RXQ_DATA) return;
-    const PktHdr* h = (const PktHdr*)data;
-    if (h->magic0 != 'P' || h->magic1 != 'F' || h->version != 1 || h->group != cfg_.id) return;
+    if (!funkCheckHdr(data, len, cfg_.id, myUid())) return;   // 1.12.0: Kennung oder Bindephrase
     FunkRxItem it;
     memcpy(it.mac, mac, 6);
     it.rssi = rssi;
@@ -253,8 +253,9 @@ bool FunkLink::begin(uint8_t role, const FunkConfig& cfg, const char* name, uint
     radioStart();
     role_ = role;
     startMs_ = lastSecMs_ = millis();
-    Serial.printf("Funk: %s, Kennung %u, Kanal %u, %u dBm, MAC %02X:%02X:%02X:%02X:%02X:%02X\n",
-                  funkRoleName(role_), cfg_.id, cfg_.ch, cfg_.pwr,
+    Serial.printf("Funk: %s, %s %u, Kanal %u, %u dBm, MAC %02X:%02X:%02X:%02X:%02X:%02X\n",
+                  funkRoleName(role_), cfg_.uidSet ? "Bindephrase (Paket v2), Kennung ohne Wirkung" : "Kennung",
+                  cfg_.id, cfg_.ch, cfg_.pwr,
                   myMac_[0], myMac_[1], myMac_[2], myMac_[3], myMac_[4], myMac_[5]);
     return true;
 }
@@ -384,20 +385,19 @@ void FunkLink::sendFrame(const uint8_t* f, uint8_t n) {
     }
     cnt_.framesOut++;
     bool any = false, anyBundle = false;
-    uint8_t pkt[sizeof(PktHdr) + 64];
+    uint8_t pkt[FUNK_HDR_MAX + 64];
+    uint8_t hl = 0;
     bool built = false;
     for (auto& p : peers_) {
         if (!reachable(p, now)) continue;
         any = true;
         if (p.caps & FUNK_CAP_BUNDLE) { anyBundle = true; continue; }   // kommt ins Buendel
         if (!built) {                       // aeltere Gegenstelle: ein Paket je Frame
-            PktHdr* h = (PktHdr*)pkt;
-            h->magic0 = 'P'; h->magic1 = 'F'; h->version = 1;
-            h->group = cfg_.id; h->type = PKT_DATA; h->seq = txSeq_++;
-            memcpy(pkt + sizeof(PktHdr), f, n);
+            hl = funkWriteHdr(pkt, myUid(), cfg_.id, PKT_DATA, txSeq_++);
+            memcpy(pkt + hl, f, n);
             built = true;
         }
-        if (espSend(p.mac, pkt, sizeof(PktHdr) + n)) cnt_.sent++;
+        if (espSend(p.mac, pkt, hl + n)) cnt_.sent++;
         else sendErr_++;
     }
     if (!any) { noPeer_++; return; }
@@ -412,13 +412,11 @@ void FunkLink::sendFrame(const uint8_t* f, uint8_t n) {
 void FunkLink::flushBundle() {
     if (bundle_.empty()) { bundle_.clear(); return; }
     uint32_t now = millis();
-    uint8_t pkt[sizeof(PktHdr) + FUNK_BUNDLE_MAX];
-    PktHdr* h = (PktHdr*)pkt;
-    h->magic0 = 'P'; h->magic1 = 'F'; h->version = 1;
-    h->group = cfg_.id; h->type = PKT_BUNDLE; h->seq = txSeqB_++;
+    uint8_t pkt[FUNK_HDR_MAX + FUNK_BUNDLE_MAX];
+    uint8_t hl = funkWriteHdr(pkt, myUid(), cfg_.id, PKT_BUNDLE, txSeqB_++);
     bundle_.buf[0] = (role_ == FUNK_ZENTRALE) ? elrs_.flags(now) : 0;
-    memcpy(pkt + sizeof(PktHdr), bundle_.buf, bundle_.len);
-    size_t len = sizeof(PktHdr) + bundle_.len;
+    memcpy(pkt + hl, bundle_.buf, bundle_.len);
+    size_t len = hl + bundle_.len;
     bundle_.clear();
     bundlesOut_++;
     for (auto& p : peers_) {
@@ -446,18 +444,16 @@ uint8_t FunkLink::elrsLink() const {
 }
 
 void FunkLink::sendPing() {
-    uint8_t pkt[sizeof(PktHdr) + sizeof(PingBody)];
-    PktHdr* h = (PktHdr*)pkt;
-    h->magic0 = 'P'; h->magic1 = 'F'; h->version = 1;
-    h->group = cfg_.id; h->type = PKT_PING; h->seq = 0;
-    PingBody* pb = (PingBody*)(pkt + sizeof(PktHdr));
+    uint8_t pkt[FUNK_HDR_MAX + sizeof(PingBody)];
+    uint8_t hl = funkWriteHdr(pkt, myUid(), cfg_.id, PKT_PING, 0);
+    PingBody* pb = (PingBody*)(pkt + hl);
     pb->tUs = micros();
     memset(pb->name, 0, sizeof(pb->name));
     strncpy(pb->name, name_, sizeof(pb->name));
     pb->role = role_;
     pb->crsfAddr = crsfAddr_;
     pb->caps = FUNK_CAP_BUNDLE;
-    espSend(BCAST, pkt, sizeof(pkt));        // Rundruf: so finden sich neue Teile
+    espSend(BCAST, pkt, hl + sizeof(PingBody));   // Rundruf: so finden sich neue Teile
 }
 
 // CRSF-Seite schreibt ganze Frames (send_packets, Router); Bytes werden zu
@@ -530,8 +526,9 @@ void FunkLink::deliver(const uint8_t* f, uint8_t n, bool backlog) {
 
 void FunkLink::handle(const uint8_t* mac, const uint8_t* data, int len, int8_t rssi) {
     const PktHdr* h = (const PktHdr*)data;
-    const uint8_t* body = data + sizeof(PktHdr);
-    int blen = len - (int)sizeof(PktHdr);
+    const uint8_t hl = data[2] == 2 ? FUNK_HDR_V2 : FUNK_HDR_V1;   // 1.12.0 (in onRecv geprueft)
+    const uint8_t* body = data + hl;
+    int blen = len - (int)hl;
     uint32_t now = millis();
     Peer* p = findPeer(mac, true);
     if (!p) return;
@@ -576,14 +573,12 @@ void FunkLink::handle(const uint8_t* mac, const uint8_t* data, int len, int8_t r
         p->caps = (blen >= (int)sizeof(PingBody)) ? ((const PingBody*)body)->caps : 0;
         p->pinged = true;
         // Antwort fuer die Laufzeitmessung der Bruecke
-        uint8_t pkt[sizeof(PktHdr) + sizeof(PongBody)];
-        PktHdr* o = (PktHdr*)pkt;
-        o->magic0 = 'P'; o->magic1 = 'F'; o->version = 1;
-        o->group = cfg_.id; o->type = PKT_PONG; o->seq = 0;
-        PongBody* pb = (PongBody*)(pkt + sizeof(PktHdr));
+        uint8_t pkt[FUNK_HDR_MAX + sizeof(PongBody)];
+        uint8_t ohl = funkWriteHdr(pkt, myUid(), cfg_.id, PKT_PONG, 0);
+        PongBody* pb = (PongBody*)(pkt + ohl);
         memcpy(pb->to, mac, 6);
         memcpy(&pb->tUs, body, 4);
-        if (p->espAdded) espSend(mac, pkt, sizeof(pkt));
+        if (p->espAdded) espSend(mac, pkt, ohl + sizeof(PongBody));
         break;
     }
     default:

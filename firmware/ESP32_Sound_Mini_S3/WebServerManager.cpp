@@ -354,6 +354,8 @@ void WebServerManager::handleApiConfigPost() {
       uint8_t u[6]; wmUidFromPhrase(ph, u);
       memcpy(config.Funk.uid, u, 6); config.Funk.uidSet = true; changed = true;
     } }
+  if (jsonGetInt(body, "funk_phrase_clear", v) && v) {   // v0.31: Bindephrase loeschen -> wieder Kennung
+    memset(config.Funk.uid, 0, 6); config.Funk.uidSet = false; changed = true; }
   funkConfigClamp(config.Funk);
 
   // S.Port Poll-IDs (Hex-String "A1" → uint8_t 0xA1)

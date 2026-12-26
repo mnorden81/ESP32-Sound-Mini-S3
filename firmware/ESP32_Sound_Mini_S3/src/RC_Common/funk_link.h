@@ -11,7 +11,8 @@
 //               crsf.attach_stream(&funk) statt init_crsf().
 //
 // Alle Teile mit derselben Fahrzeug-Kennung und demselben Funkkanal bilden
-// ein Netz. Daten gehen direkt (Unicast mit Quittung und Wiederholung durch
+// ein Netz. Seit 1.12.0 optional statt der Kennung die UID aus einer
+// Bindephrase (cfg.uidSet, Paketkopf Version 2, siehe funk_bundle.h). Daten gehen direkt (Unicast mit Quittung und Wiederholung durch
 // den Funkchip) an jede bekannte Gegenstelle, ein Rundruf-Ping alle 200 ms
 // meldet Name, Rolle und CRSF-Adresse. Eine Zentrale spricht nur mit
 // Teilnehmern und Bruecken, ein Teilnehmer nur mit Zentrale und Bruecken.
@@ -68,7 +69,8 @@ struct FunkConfig {
     uint8_t pwr    = 20;    // Sendeleistung dBm (2..20)
     uint8_t rateMs = 10;    // Zentrale: Kanal-Frames hoechstens alle n ms (0 = alle)
     bool    back   = true;  // Teilnehmer: Rueckkanal (Lua, Telemetrie)
-    uint8_t uid[6] = {0};   // 1.11.0 FUNK_WM: ELRS-Bindungs-UID aus der Bindephrase
+    uint8_t uid[6] = {0};   // 1.11.0 FUNK_WM: ELRS-Bindungs-UID aus der Bindephrase;
+                            // 1.12.0: gesetzt gilt sie auch fuer Zentrale/Teilnehmer statt der Kennung
     bool    uidSet = false;
 };
 
@@ -189,6 +191,8 @@ private:
     void radioStart();
     void radioRestart(const char* why);
     bool isPartner(const Peer& p) const;
+    // 1.12.0: eigene UID aus der Bindephrase, nullptr = Kennung gilt
+    const uint8_t* myUid() const { return cfg_.uidSet ? cfg_.uid : nullptr; }
     bool reachable(const Peer& p, uint32_t now) const;
     Peer* findPeer(const uint8_t* mac, bool create);
     void peerRegister(Peer& p);
