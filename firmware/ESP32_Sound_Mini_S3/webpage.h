@@ -795,7 +795,7 @@ if(!s.options.length) for(var c=1;c<=13;c++) s.add(new Option('Kanal '+c+([1,6,1
 sv('fk-mode',f.mode);
 funkModeCfg=f.mode;
 sv('fk-id',f.id); sv('fk-ch',f.ch); sv('fk-pwr',f.pwr); sv('fk-rate',f.rate); sv('fk-back',f.back?1:0);
-document.getElementById('fk-uid').textContent=f.uid||'keine (Kennung gilt; WM-Master braucht sie)';
+document.getElementById('fk-uid').textContent=f.uid||(f.mode===3?'keine (WM-Master braucht sie)':'keine (Kennung gilt)');
 document.getElementById('tab-btn-funk').style.display=f.boot?'':'none';
 onFunkMode();
 }
@@ -814,7 +814,7 @@ document.getElementById('fk-help').textContent=m===1
 :m===3?'WM-Master: Der ELRS-Empfaenger mit Wilhelm Meiers ESP-NOW-Master (ELRS-Fork, Protokoll v5/v6) schickt Kanaele und Lua direkt per Funk. Bindephrase wie beim Empfaenger eintragen. Den Kanal sucht das Modul selbst (Vorgabe beim Master: Kanal 1). Bis zu 4 Module je Master, der Kabel-Eingang (Port A) bleibt frei.'
 :m===2?'Teilnehmer: Kanaele kommen aus dem Funk, der Kabel-Eingang (Port A) bleibt frei. Kennung und Kanal wie bei der Zentrale einstellen.'
 :'Ohne Funk: Kanaele nur vom Kabel (Port A).';
-if(m===1||m===2) document.getElementById('fk-help').textContent+=' Optional: Mit Bindephrase (z. B. dieselbe wie bei ELRS) zaehlt statt der Kennung die UID daraus; dann bei allen Teilen dieselbe Phrase eintragen, auch am CRSF-Link.';
+if(m===1||m===2) document.getElementById('fk-help').textContent+=' Optional: Mit Bindephrase (z. B. dieselbe wie bei ELRS) zaehlt statt der Kennung die UID daraus; dann bei allen Teilen dieselbe Phrase eintragen, auch am CRSF-Link. Diese Phrase ist getrennt von der WM-Master-Phrase.';
 }
 function delFunkPhrase(){   // v0.31: Bindephrase entfernen, dann gilt wieder die Kennung
 xpost('/api/config',{funk_phrase_clear:1},function(){
@@ -859,7 +859,7 @@ if(f.conflict) w.push('Funk-Konflikt: eine zweite Zentrale mit derselben Kennung
 if(f.dup_addr) w.push('Adresskonflikt: eine Gegenstelle hat dieselbe CRSF-Adresse ('+f.addr+'). Modul-Adresse aendern.');
 if(f.wm){   // WM-Master
 if(!f.wm.uid) w.push('Keine Bindephrase eingestellt: Reiter Einstellungen, Karte Funk.');
-else if(!f.wm.found) w.push('Suche den WM-Master (UID '+f.wm.uid+'), gerade Kanal '+f.ch+(f.wm.scan?'':' (Suche pausiert, solange ein Geraet am WLAN des Moduls haengt)')+'.');
+else if(!f.wm.found) w.push('Suche den WM-Master (UID '+f.wm.uid+'), gerade Kanal '+f.ch+(f.wm.scan?'':' (keine Suche, solange das WLAN an ist: Startkanal muss zum Master passen)')+'.');
 else if(f.wm.slot<0) w.push('Master gefunden, Anmeldung laeuft ('+f.wm.joins+' Anmeldungen gesendet, '+f.wm.missed+' Sendefenster verpasst, RSSI '+f.rssi+' dBm).');
 else if(!f.wm.valid) w.push('Master meldet: ELRS-Link weg. Failsafe.');
 }
