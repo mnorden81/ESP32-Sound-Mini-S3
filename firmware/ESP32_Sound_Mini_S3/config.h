@@ -98,7 +98,8 @@ struct ConfigData {
     // 1 = Kabel + Funk (Zentrale), 2 = Funk (Teilnehmer), 3 = WM-Master (v0.30). Wirkt nach Neustart.
     uint8_t    FunkMode;
     FunkConfig Funk;             // Kennung, Kanal, Leistung, Rate, Rueckkanal
-    LeakConfig Leak;             // v0.21: Leckagesensor (Rolle Leck), NVS lk*
+    LeakConfig Leak;             // v0.21: Leckagesensor (Rolle Leck), NVS lk*; v0.34: Port B
+    LeakConfig Leak2;            // v0.34: zweiter Leckagesensor an Port C, NVS lk2*
 
     // v0.12: Dateiname je Platz (ohne "/"), siehe SND_FILE_SLOTS oben.
     // Werkseinstellung: loop.wav, shut.wav, start.wav, sound1.wav ...

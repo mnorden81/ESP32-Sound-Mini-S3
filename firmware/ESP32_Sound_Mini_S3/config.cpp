@@ -46,6 +46,7 @@ void Reset_all() {
     config.sport_poll_id[1]       = 0x22;   // Physical ID 0x03 (Sensor 2 umprogrammiert)
     config.sport_src              = 0;      // v0.18: Quelle 1+2
     config.Leak                   = LEAK_DEFAULT;   // v0.21
+    config.Leak2                  = LEAK_DEFAULT2;  // v0.34
     // Port B und Port C starten deaktiviert; PortB_Baud bekommt trotzdem einen
     // sinnvollen Platzhalter fuer ein spaeteres Umschalten auf CRSF.
     config.PortB_Role             = UROLE_OFF;
@@ -154,7 +155,9 @@ void loadConfig() {
     config.sport_poll_id[0]       = (uint8_t)p.getInt("spid0", 0xA1);
     config.sport_poll_id[1]       = (uint8_t)p.getInt("spid1", 0x22);
     config.sport_src              = sportSourceClamp(p.getInt("spsrc", 0));   // v0.18
-    leakNvsLoad(p, config.Leak);   // v0.21: Leckagesensor
+    bool leakOld = leakNvsHasSlot(p, 0) && !leakNvsHasSlot(p, 1);   // v0.34: Update von einem Fuehler
+    leakNvsLoad(p, config.Leak, 0);    // v0.21: Leckagesensor Port B
+    leakNvsLoad(p, config.Leak2, 1);   // v0.34: Leckagesensor Port C
     // WLAN, Modul-Adresse, Port B/C: gemeinsame Schluessel (RC_Common).
     // Fehlen sie, werden einmalig die alten (pbmode/pcmode/pcgps, pbbaud,
     // pcbaud, ...) umgerechnet und beim naechsten Speichern unter den neuen
@@ -167,6 +170,16 @@ void loadConfig() {
     }
     p.end();
     commonToConfig(cs);
+    if (leakOld) {
+        // v0.34: Update von einer Version mit einem Fuehler: die alten
+        // Einstellungen gehoeren zu dem Port, der Leck hatte. Der andere
+        // bekommt eine Kopie mit der naechsten Telemetrie-ID.
+        LeakConfig old = config.Leak, other = old;
+        other.teleId = old.teleId < 31 ? old.teleId + 1 : 30;
+        bool onC = uartRoleClamp(config.PortC_Role) == UROLE_LECK && uartRoleClamp(config.PortB_Role) != UROLE_LECK;
+        config.Leak  = onC ? other : old;
+        config.Leak2 = onC ? old : other;
+    }
     // Ein ungueltiger Quellwert wird auf 999 (Deaktiviert) bereinigt.
     for (int i = 0; i < RCSOUND_NUM_SLOTS; i++) {
         if (!isValidEinSource(config.Source_Start_Sound[i])) {
@@ -206,7 +219,8 @@ void saveConfigForce() {
     p.putInt("spid0",(int)config.sport_poll_id[0]);
     p.putInt("spid1",(int)config.sport_poll_id[1]);
     p.putInt("spsrc",(int)config.sport_src);   // v0.18
-    leakNvsSave(p, config.Leak);   // v0.21: Leckagesensor
+    leakNvsSave(p, config.Leak, 0);    // v0.21: Leckagesensor Port B
+    leakNvsSave(p, config.Leak2, 1);   // v0.34: Leckagesensor Port C
     // WLAN, Modul-Adresse, Port B/C unter den gemeinsamen Schluesseln
     RcCommonSettings cs;
     configToCommon(cs);

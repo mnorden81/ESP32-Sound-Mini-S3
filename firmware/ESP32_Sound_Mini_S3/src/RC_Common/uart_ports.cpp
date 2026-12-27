@@ -38,7 +38,7 @@ void uartPortsBegin(UartPort* ports, uint8_t count, CRSF& crsf, bool crsfBus) {
             case UROLE_SPORT: sportLipoInit(p.ser, p.rx, p.tx, p.baud); break;
             case UROLE_GPS:   gpsSpeedInit(p.ser, p.rx, p.tx, p.baud); break;
             case UROLE_RAW:   p.ser->begin(p.baud, SERIAL_8N1, p.rx, p.tx); break;
-            case UROLE_LECK:  leakInit(p.rx, p.tx); break;   // UART bleibt aus, Pins als GPIO
+            case UROLE_LECK:  leakInit(p.rx, p.tx, i); break;   // UART bleibt aus, Pins als GPIO; 1.13.0: Platz = Port-Index
             default: break;
         }
         if (!p.ser) continue;

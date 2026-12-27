@@ -2,6 +2,12 @@
 
 Die Version wird bei jeder Änderung erhöht, weil sie als CRSF „Parameter Version Number“ an den Sender geht. Ab v0.09 gilt jede Version für S3 und C3. Neueste Version oben.
 
+## v0.34 (RC_Common 1.14.0)
+- **Zwei Leckagesensoren getrennt (S3).** Die Rolle Leck geht jetzt an Port B und Port C gleichzeitig. Jeder Fühler hat eigene Einstellungen (Versorgung, Alarm nach, Schwelle, Telemetrie-ID) und meldet einen eigenen Alarm. Vorgabe Telemetrie-ID: Port B 5, Port C 6. Lua: Port B wie bisher Felder 62-67 („Leck B …“), Port C neu 68-73 („Leck C …“). WebUI: Blöcke „Leck Port B“ und „Leck Port C“. Der C3 hat keinen Port C, dort bleibt es bei einem Fühler an Port B.
+- Update von einer Version mit einem Fühler: Die bisherigen Einstellungen bleiben bei dem Port, der Leck hatte. Der andere bekommt eine Kopie mit der nächsten Telemetrie-ID.
+- **Neue Versorgung „Modul S8050“** für das rote Wassersensor-Modul (Anschlüsse S/+/−): S an RX, + an TX, − an GND. Trocken liegt S bei 0 V, nass ab 0,1 V meldet der Fühler Leck. Die Schwelle gilt in dieser Betriebsart nicht.
+- Noch nicht auf Hardware getestet.
+
 ## v0.33 (RC_Common 1.12.2)
 - **Funk ließ sich nach dem WM-Master nicht mehr sauber zurückstellen.** Die Bindephrase für den WM-Master galt nach dem Zurückstellen auch im eigenen Funk (Zentrale/Teilnehmer). Dann zählte statt der Kennung die UID aus der Phrase, und das Modul fand Zentrale oder CRSF-Link ohne Phrase nicht mehr. Jetzt sind beide Phrasen getrennt: Die Phrase im Modus WM-Master gilt nur dort, die optionale Phrase für Zentrale/Teilnehmer wird extra gespeichert. Das Feld „ELRS-Bindephrase“ und „Bindungs-UID“ im WebUI zeigen jeweils die Phrase der gewählten Betriebsart. Eine bisher gespeicherte Phrase bleibt die WM-Phrase; wer im eigenen Funk eine Phrase nutzte, trägt sie dort neu ein.
 - **WM-Master: WLAN sprang mit der Kanalsuche mit.** Solange das Modul den WM-Master suchte, wechselte es alle 0,25 s den Funkkanal, und der WLAN-Zugang sprang mit (Handy/Laptop verloren die Verbindung, Einstellungen kamen nicht an). Jetzt sucht es nur bei ausgeschaltetem WLAN. Ist das WLAN an, bleibt es auf dem Startkanal, der dann zum Master passen muss (Vorgabe Kanal 1).

@@ -24,7 +24,8 @@ uint32_t uartRoleDefaultBaud(uint8_t role) {
 }
 
 bool uartRoleSingleInstance(uint8_t role) {
-    return role == UROLE_SPORT || role == UROLE_GPS || role == UROLE_RAW || role == UROLE_LECK;
+    // 1.13.0: Leck nicht mehr, jeder Port hat seinen eigenen Fuehler (leak_sensor.h)
+    return role == UROLE_SPORT || role == UROLE_GPS || role == UROLE_RAW;
 }
 
 uint8_t uartRoleResolveSecond(uint8_t first, uint8_t second, bool* duplicate) {

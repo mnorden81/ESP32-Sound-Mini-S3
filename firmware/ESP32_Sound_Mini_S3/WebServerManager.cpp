@@ -368,7 +368,8 @@ void WebServerManager::handleApiConfigPost() {
   // v0.18: Zellen-Quelle (Index 0..7, RC_Common sportSourceOptions())
   if (jsonGetInt(body, "sport_src", v)) { config.sport_src = sportSourceClamp(v); changed=true; }
   // v0.21: Leckagesensor (wirkt sofort), leak_test = 10 s Test-Alarm
-  if (leakConfigApply(body, config.Leak)) changed = true;
+  if (leakConfigApply(body, config.Leak, 0)) changed = true;
+  if (leakConfigApply(body, config.Leak2, 1)) changed = true;   // v0.34: Port C (leak2_*)
 
   // v7.16: nur noch markDirty() statt eines sofortigen, blockierenden
   // saveConfigForce() hier im HTTP-Handler - der eigentliche NVS-Schreib-
@@ -431,7 +432,8 @@ String WebServerManager::buildConfigJson() {
   j += "\"portc_baud\":" + String(config.PortC_Baud) + ",";
   j += "\"portc_dup\":"  + String(PortC_Duplicate_boot ? 1 : 0) + ",";
   j += "\"portc_present\":" + String(HAS_PORT_C ? 1 : 0) + ",";   // v0.09: C3 ohne Port C
-  j += leakConfigJson(config.Leak) + ",";   // v0.21: Leckagesensor (RC_Common)
+  j += leakConfigJson(config.Leak, 0) + ",";   // v0.21: Leckagesensor Port B (RC_Common)
+  j += leakConfigJson(config.Leak2, 1) + ",";  // v0.34: Leckagesensor Port C
   // Sound-Speicher (Flash): Zustand und Platz.
   j += "\"storage_active\":\""  + String(soundStoreName()) + "\",";
   j += "\"storage_ready\":"   + String(soundStoreReady() ? 1 : 0) + ",";
@@ -1039,7 +1041,8 @@ void WebServerManager::handleApiDebug() {
   // nicht neu gestartete config.PortB_Role.
   j += "\"portb_role\":" + String(PortB_Role_boot) + ",";
   j += "\"portc_role\":" + String(PortC_Role_boot) + ",";
-  if (leakIsActive()) j += leakStatusJson() + ",";   // v0.21: Leckagesensor (RC_Common)
+  if (leakIsActive(0)) j += leakStatusJson(0) + ",";   // v0.21: Leckagesensor Port B (RC_Common)
+  if (leakIsActive(1)) j += leakStatusJson(1) + ",";   // v0.34: Leckagesensor Port C
   j += "\"sport_active\":" + String(sportLipoIsActive() ? "true" : "false") + ",";
   j += "\"sport\":{";
   j += "\"total_v\":"  + String(sportGetTotalVoltage(), 2)      + ",";

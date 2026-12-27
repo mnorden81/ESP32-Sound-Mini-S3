@@ -181,7 +181,7 @@ PST.soundCore = function (o) {
   function soundCfg(id) { return id === 0 ? C.motor : C.sounds[id - 1]; }
   function slotOf(key) { return SLOTS.indexOf(String(key)); }
   var S = {
-    files: function () { return files; }, setFiles: function (f) { files = f; }, slots: SLOTS, labels: LABEL, used: used, fsize: fsize, testOn: testOn,
+    files: function () { return files; }, slots: SLOTS, labels: LABEL, used: used, fsize: fsize, testOn: testOn,
     soundFiles: function () {
       var s = {};
       SLOTS.forEach(function (k) { var f = C.sound_files[k]; s[k] = { file: f, exists: !!f && fsize(f) > 0, size: fsize(f) }; });
@@ -224,18 +224,9 @@ PST.soundCore = function (o) {
       var existed = !!fsize(n);
       files = files.filter(function (f) { return f.name !== n; }); files.push({ name: n, size: 48000 });
       if (q.slot && slotOf(q.slot) >= 0) C.sound_files[q.slot] = n;
-      return PST.json({ ok: true, existed: existed, file: n, size: 48000 });
+      return PST.json({ ok: true, existed: existed, file: n });
     },
-    '/api/sounddelete': function (q) {
-      // Loeschschutz (Sound Mini v0.17, Sound-Basis v7.28, MS-Sound v1.16): belegte Datei nur mit force=1
-      var n = String(q.name || '').toLowerCase();
-      var users = SLOTS.filter(function (k) { return (C.sound_files[k] || '').toLowerCase() === n; });
-      if (users.length && q.force !== '1')
-        return PST.json({ ok: false, error: 'in_use', used: users.map(function (k) { return LABEL[SLOTS.indexOf(k)]; }).join(', ') }, 409);
-      users.forEach(function (k) { C.sound_files[k] = ''; });
-      files = files.filter(function (f) { return f.name.toLowerCase() !== n; });
-      return PST.json({ ok: true });
-    },
+    '/api/sounddelete': function (q) { files = files.filter(function (f) { return f.name !== q.name; }); return PST.json({ ok: true }); },
     '/api/sdexport': function () {
       var n = 'config_' + ('000' + (backups.length + 1)).slice(-4) + '_v' + String(o.version || '').replace('.', '') + '.json';
       backups.push({ name: n, size: JSON.stringify(C).length, data: JSON.parse(JSON.stringify(C)) });
@@ -270,29 +261,13 @@ PST.soundCore = function (o) {
   function setSpd(t, n) { var i = n > 0 ? n - 1 : 0; return t === 0 ? Math.min(i, 15) : t === 1 ? 20 + Math.min(i, 5) : 999; }
   function chView(s, v) { var t = typ(src(s)); if (t === 7 || t === 8 || (!pins() && t >= 2 && t <= 4)) lock(v); else v.max = maxNr(t); }
   var sndSel = 1, mapSlot = 3;
-  function shortName(n) { var s = n.replace(/\.wav$/i, ''); return s.length > 12 ? s.slice(0, 11) + '~' : s; }
-  // Wie luaBuildFileList() in der Firmware: alphabetisch, feste Positionen,
-  // hoechstens 20 Dateien / 200 Zeichen, aktuelle Datei notfalls hinten.
-  var mapCur = 0;
   function fileList() {
-    var cur = C.sound_files[SLOTS[mapSlot]] || '', curL = cur.toLowerCase(), names = [], len = 6;
-    var curNeed = cur ? 1 + shortName(cur).length : 0;
-    mapCur = 0;
-    function add(n, reserve) {
-      if (names.length + (reserve ? 2 : 1) > 20) return false;
-      if (len + 1 + shortName(n).length + (reserve ? curNeed : 0) > 200) return false;
-      len += 1 + shortName(n).length; names.push(n); return true;
-    }
-    var sorted = files.slice().sort(function (a, b) { var x = a.name.toLowerCase(), y = b.name.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; });
-    for (var i = 0; i < sorted.length; i++) {
-      var isCur = cur && sorted[i].name.toLowerCase() === curL;
-      if (isCur && mapCur) continue;
-      if (!add(sorted[i].name, cur && !mapCur && !isCur)) break;
-      if (isCur) mapCur = names.length;
-    }
-    if (cur && !mapCur && add(cur, false)) mapCur = names.length;
+    var cur = C.sound_files[SLOTS[mapSlot]], names = [];
+    if (cur) names.push(cur);
+    files.slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).forEach(function (f) { if (f.name.toLowerCase() !== String(cur).toLowerCase()) names.push(f.name); });
     return names;
   }
+  function shortName(n) { var s = n.replace(/\.wav$/i, ''); return s.length > 12 ? s.slice(0, 11) + '~' : s; }
   var M = C.motor;
   S.srcText = srcText;
   S.lua = {
@@ -308,7 +283,7 @@ PST.soundCore = function (o) {
       luaGetSelSource: function () { return selVal(src(sndSel)); }, luaGetSelChannel: function () { return nr(src(sndSel)); },
       luaGetSelVolume: function () { return soundCfg(sndSel).vol; }, luaGetSelPlayMode: function () { return soundCfg(sndSel).mode; },
       luaGetSelTest: function () { return testOn[sndSel] ? 1 : 0; },
-      luaGetMapSlot: function () { return mapSlot; }, luaGetMapFile: function () { fileList(); return mapCur; }
+      luaGetMapSlot: function () { return mapSlot; }, luaGetMapFile: function () { return C.sound_files[SLOTS[mapSlot]] ? 1 : 0; }
     },
     set: {
       luaSetThrottleMode: function (a, v) { M.mode = v; }, luaSetToggle: function (a, v) { M.toggle = v; },
@@ -333,45 +308,40 @@ PST.soundCore = function (o) {
       luaShowChannel: function (it, v) { chView(it.arg, v); },
       luaShowSelChannel: function (it, v) { chView(sndSel, v); },
       luaShowSndName: function (it, v) { var f = (C.sound_files[String(sndSel)] || '').replace(/\.wav$/i, ''); v.text = f ? f.slice(0, 20) : '(leer)'; v.max = 0; v.value = 0; },
-      luaViewMapFile: function (it, v) { var l = fileList(); v.text = ['(leer)'].concat(l.map(shortName)).join(';'); v.max = l.length; v.value = mapCur; },
+      luaViewMapFile: function (it, v) { var l = fileList(); v.text = ['(leer)'].concat(l.map(shortName)).join(';'); v.max = l.length; v.value = C.sound_files[SLOTS[mapSlot]] ? 1 : 0; },
       luaShowMapSize: function (it, v) { var f = C.sound_files[SLOTS[mapSlot]]; v.text = !f ? '-' : (fsize(f) ? Math.ceil(fsize(f) / 1024) + ' KB' : 'Datei fehlt'); v.max = 0; }
     }
   };
-  // RC_Common 1.6.0: LiPo-Sensoren (Physical ID als Index 0..27, Zellen-Quelle).
-  // o.sportSel(): ein Port hat gerade die Rolle S.Port (ohne Neustart)
-  var SP_POLL = [0x00, 0xA1, 0x22, 0x83, 0xE4, 0x45, 0xC6, 0x67, 0x48, 0xE9, 0x6A, 0xCB, 0xAC, 0x0D,
-    0x8E, 0x2F, 0xD0, 0x71, 0xF2, 0x53, 0x34, 0x95, 0x16, 0xB7, 0x98, 0x39, 0xBA, 0x1B];
-  function spObj() { if (!C.sport) C.sport = { poll_id0: 'A1', poll_id1: '22', sport_src: 0 }; return C.sport; }
-  function hex2(n) { return ('0' + n.toString(16).toUpperCase()).slice(-2); }
-  S.lua.get.luaGetSportId = function (a) { var x = SP_POLL.indexOf(parseInt(spObj()['poll_id' + a] || 'A1', 16)); return x < 0 ? 1 : x; };
-  S.lua.set.luaSetSportId = function (a, v) { spObj()['poll_id' + a] = hex2(SP_POLL[v] != null ? SP_POLL[v] : 0xA1); };
-  S.lua.get.luaGetSportSrc = function () { return spObj().sport_src || 0; };
-  S.lua.set.luaSetSportSrc = function (a, v) { spObj().sport_src = v; };
-  S.lua.views.luaViewSport = function (it, v) { if (!(o.sportSel ? o.sportSel() : (o.sport && o.sport()))) v.hidden = true; };
   return S;
 };
 // Leckagesensor (RC_Common 1.8.0, leak_sensor.h): Lua-Felder aus leakLuaAdd()
 // und Zustand "leak" fuer die Statusantwort. o: { cfg: {leak_mode, leak_sec,
 // leak_tid, leak_thr}, selected(): ein Port hat die Rolle Leck, active():
 // Sensor laeuft (Rolle beim Start), adc(): RX-Pin mit ADC }
+// RC_Common 1.13.0: o.slots = [ {cfg, selected, active, adc}, ... ] fuer
+// zwei Fuehler (Platz 1: Schluessel leak2_*, Lua-Arg = Platz * 8 + Feld).
+// status(platz), test(v, platz).
 PST.leak = function (o) {
-  var testUntil = 0, K = ['leak_mode', 'leak_sec', 'leak_tid', null, 'leak_thr'];
-  function test() { return Date.now() < testUntil; }
-  function status() {
-    if (!o.active()) return undefined;
-    var wet = Math.floor(Date.now() / 10000) % 2 === 1, mv = wet ? 1100 : 3150;
-    var al = wet || test();
-    return { state: test() ? 'TEST-ALARM' : wet ? 'LECK-ALARM' : 'trocken', alarm: al, wet: wet, mv: o.adc() ? mv : -1, wet_count: wet ? 5 : 0, alarms: 1 };
+  var slots = o.slots || [o], testUntil = [0, 0];
+  function pre(n) { return n ? 'leak2_' : 'leak_'; }
+  function key(n, i) { return [pre(n) + 'mode', pre(n) + 'sec', pre(n) + 'tid', null, pre(n) + 'thr'][i]; }
+  function test(n) { return Date.now() < testUntil[n || 0]; }
+  function status(n) {
+    n = n || 0; var sl = slots[n];
+    if (!sl || !sl.active()) return undefined;
+    var wet = Math.floor(Date.now() / 10000 + n) % 2 === 1, mv = wet ? 1100 : 3150;
+    var al = wet || test(n);
+    return { state: test(n) ? 'TEST-ALARM' : wet ? 'LECK-ALARM' : 'trocken', alarm: al, wet: wet, mv: sl.adc() ? mv : -1, wet_count: wet ? 5 : 0, alarms: 1 };
   }
   return {
     status: status,
-    test: function (v) { testUntil = v ? Date.now() + 10000 : 0; },
+    test: function (v, n) { testUntil[n || 0] = v ? Date.now() + 10000 : 0; },
     lua: {
-      get: { luaLeakGet: function (i) { return i === 3 ? (test() ? 1 : 0) : o.cfg[K[i]]; } },
-      set: { luaLeakSet: function (i, v) { if (i === 3) { testUntil = v ? Date.now() + 10000 : 0; return; } o.cfg[K[i]] = v; } },
+      get: { luaLeakGet: function (a) { var n = a >> 3, i = a & 7; return i === 3 ? (test(n) ? 1 : 0) : slots[n].cfg[key(n, i)]; } },
+      set: { luaLeakSet: function (a, v) { var n = a >> 3, i = a & 7; if (i === 3) { testUntil[n] = v ? Date.now() + 10000 : 0; return; } slots[n].cfg[key(n, i)] = v; } },
       views: {
-        luaLeakView: function (it, v) { if (!o.selected()) v.hidden = true; },
-        luaLeakViewState: function (it, v) { if (!o.selected()) v.hidden = true; var s = status(); v.text = s ? s.state : 'nach Neustart aktiv'; }
+        luaLeakView: function (it, v) { if (!slots[it.arg >> 3].selected()) v.hidden = true; },
+        luaLeakViewState: function (it, v) { var n = it.arg >> 3; if (!slots[n].selected()) v.hidden = true; var s = status(n); v.text = s ? s.state : 'nach Neustart aktiv'; }
       }
     }
   };

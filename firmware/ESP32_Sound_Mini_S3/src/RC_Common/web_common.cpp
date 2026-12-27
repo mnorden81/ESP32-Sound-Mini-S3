@@ -283,38 +283,43 @@ function rcFactoryCard(el,o){
 // einer Zeile' (Vorgabe row), lbl:'Klasse der Beschriftung', btn:'Knopf-
 // Klasse', post:function(obj){...} speichert obj (leak_mode/leak_sec/
 // leak_tid/leak_thr bzw. leak_test:1)}.
+// 1.13.0: o.pre = Schluessel-Vorsilbe ('leak_' Platz 0, 'leak2_' Platz 1),
+// o.title = Anfang der Beschriftungen (Vorgabe 'Leck', z. B. 'Leck Port C').
 // Zeilen: <div class=row><label>..</label><select|span|button></div>.
 function rcLeakRows(el,o){
-  o=o||{};el._leak=o;var R=o.row||'row',B=o.btn||'btn',L=o.lbl?' class="'+o.lbl+'"':'';
+  o=o||{};o.pre=o.pre||'leak_';el._leak=o;var R=o.row||'row',B=o.btn||'btn',L=o.lbl?' class="'+o.lbl+'"':'',T=o.title||'Leck';
   function row(t,h){return '<div class="'+R+'"><label'+L+'>'+t+'</label>'+h+'</div>';}
-  el.innerHTML=row('Leck Versorgung','<select data-l="mode"></select>')+
-    row('Leck Alarm nach (s)','<select data-l="sec"></select>')+
-    row('Leck Schwelle','<select data-l="thr"></select>')+
-    row('Leck Telemetrie ID','<select data-l="tid"></select>')+
-    row('Leck Status','<span data-l="st">-</span>')+
+  el.innerHTML=row(T+' Versorgung','<select data-l="mode"></select>')+
+    row(T+' Alarm nach (s)','<select data-l="sec"></select>')+
+    row(T+' Schwelle','<select data-l="thr"></select>')+
+    row(T+' Telemetrie ID','<select data-l="tid"></select>')+
+    row(T+' Status','<span data-l="st">-</span>')+
     row('Alarm testen','<button type="button" class="'+B+'" data-l="test">10 s</button>')+
-    '<div style="font-size:12px;opacity:.75;margin-top:4px">Wasserfühler (z. B. Grove Water Sensor) mit dem Signal an RX und GND an GND, +5V des Ports nie anschließen. '+
-    'Ohne VCC: Fühler-VCC frei, der ESP misst mit seinem internen Pull-up. TX als VCC: Fühler-VCC an TX, deutlich empfindlicher. '+
+    (o.short?'':'<div style="font-size:12px;opacity:.75;margin-top:4px">Wasserfühler (z. B. Grove Water Sensor) mit dem Signal an RX und GND an GND, +5V des Ports nie anschließen. '+
+    'Ohne VCC: Fühler-VCC frei, der ESP misst mit seinem internen Pull-up. TX als VCC: Fühler-VCC an TX, deutlich empfindlicher. Modul S8050 (rotes Modul S/+/−): S an RX, + an TX, − an GND, nass ab 0,1 V, die Schwelle gilt dann nicht. '+
     'Schwelle: nass, wenn die Spannung darunter liegt (nur an Pins mit ADC, sonst und bei „Digital“ entscheidet der Logikpegel). '+
-    'Telemetrie als Temperatur-Sensor: Wert 1 = Alarm (0/100), Wert 2 = gerade nass (0/100). Wirkt sofort, die Rolle nach einem Neustart.</div>';
+    'Telemetrie als Temperatur-Sensor: Wert 1 = Alarm (0/100), Wert 2 = gerade nass (0/100). Zwei Fühler oder mehrere Module brauchen verschiedene Telemetrie-IDs. Wirkt sofort, die Rolle nach einem Neustart.</div>');
   function q(n){return el.querySelector('[data-l="'+n+'"]');}
   rcFillSelect(q('mode'),RC_LEAK_MODES,0);rcFillSelect(q('thr'),RC_LEAK_THR,4);
   var s='';for(var i=1;i<=30;i++)s+='<option value="'+i+'">'+i+'</option>';q('sec').innerHTML=s;q('sec').value='3';
-  s='';for(i=0;i<=31;i++)s+='<option value="'+i+'">'+i+'</option>';q('tid').innerHTML=s;q('tid').value='5';
+  s='';for(i=0;i<=31;i++)s+='<option value="'+i+'">'+i+'</option>';q('tid').innerHTML=s;q('tid').value=o.pre==='leak_'?'5':'6';
   ['mode','sec','thr','tid'].forEach(function(n){q(n).onchange=function(){if(o.post)o.post(rcLeakCollect(el));};});
-  q('test').onclick=function(){if(o.post)o.post({leak_test:1});};
+  q('test').onclick=function(){var d={};d[o.pre+'test']=1;if(o.post)o.post(d);};
 }
 function rcLeakFill(el,d){
-  if(!el||!d||d.leak_mode===undefined)return;
+  var p=el&&el._leak?el._leak.pre:'leak_';
+  if(!el||!d||d[p+'mode']===undefined)return;
   function q(n){return el.querySelector('[data-l="'+n+'"]');}
-  q('mode').value=String(d.leak_mode);q('sec').value=String(d.leak_sec);q('tid').value=String(d.leak_tid);
-  if(d.leak_thr!==undefined)q('thr').value=String(d.leak_thr);
+  q('mode').value=String(d[p+'mode']);q('sec').value=String(d[p+'sec']);q('tid').value=String(d[p+'tid']);
+  if(d[p+'thr']!==undefined)q('thr').value=String(d[p+'thr']);
 }
 function rcLeakCollect(el){
+  var p=el._leak?el._leak.pre:'leak_',r={};
   function v(n){return parseInt(el.querySelector('[data-l="'+n+'"]').value,10);}
-  return {leak_mode:v('mode'),leak_sec:v('sec'),leak_tid:v('tid'),leak_thr:v('thr')};
+  ['mode','sec','tid','thr'].forEach(function(n){r[p+n]=v(n);});
+  return r;
 }
-// leak = Objekt "leak" aus dem Status (fehlt = Sensor laeuft nicht)
+// leak = Objekt "leak" bzw. "leak2" aus dem Status (fehlt = Fuehler laeuft nicht)
 function rcLeakState(el,leak){
   if(!el)return;var s=el.querySelector('[data-l="st"]');if(!s)return;
   s.textContent=leak?(leak.state+(leak.mv>=0?' ('+leak.mv+' mV)':'')):'aus - Neustart nötig';

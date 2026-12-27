@@ -15,10 +15,12 @@ PST.register('mock_sound', function (variant, ctx) {
     sport: function () { return boot.portb === 2 || boot.portc === 2; },
     sportSel: function () { return C.settings.portb_role === 2 || (!!K.HAS_PORT_C && C.settings.portc_role === 2); } });
   // v0.21: Rolle Leck (5) an Port B/C, aktiv erst nach Neustart. ADC nur auf dem S3.
-  var leak = PST.leak({ cfg: C.settings,
-    selected: function () { return C.settings.portb_role === 5 || (!!K.HAS_PORT_C && C.settings.portc_role === 5); },
-    active: function () { return boot.portb === 5 || boot.portc === 5; },
-    adc: function () { return !!K.HAS_PORT_C; } });
+  // v0.34: je Port ein Fuehler, Port B = leak_*, Port C = leak2_*
+  var adc = function () { return !!K.HAS_PORT_C; };
+  [['leak2_mode', 0], ['leak2_sec', 3], ['leak2_tid', 6], ['leak2_thr', 4]].forEach(function (kv) { if (C.settings[kv[0]] == null) C.settings[kv[0]] = kv[1]; });
+  var leak = PST.leak({ slots: [
+    { cfg: C.settings, selected: function () { return C.settings.portb_role === 5; }, active: function () { return boot.portb === 5; }, adc: adc },
+    { cfg: C.settings, selected: function () { return !!K.HAS_PORT_C && C.settings.portc_role === 5; }, active: function () { return !!K.HAS_PORT_C && boot.portc === 5; }, adc: adc }] });
   var common = PST.common({
     name: function () { return C.wifi.device; }, addr: function () { return C.settings.modul_adr; },
     funkRole: function () { return boot.funk === 1 ? 'Zentrale' : (boot.funk === 2 ? 'Teilnehmer' : (boot.funk === 3 ? 'WM-Teilnehmer' : null)); },
@@ -49,7 +51,8 @@ PST.register('mock_sound', function (variant, ctx) {
       d.sport.scan = { polls: 900, ids: [{ id: 2, poll: 'A1', age: 40, frames: 310, d: [['0300', 310, '0C4D3122']] },
         { id: 3, poll: '22', age: 70, frames: 305, d: [['0300', 305, '0C4A3122']] },
         { id: 4, poll: '83', age: 90, frames: 120, d: [['0800', 60, '1E9F4B40'], ['0410', 15, '0000005B']] }] }; }
-    var lk = leak.status(); if (lk) d.leak = lk;   // v0.21
+    var lk = leak.status(0); if (lk) d.leak = lk;   // v0.21
+    var lk2 = leak.status(1); if (lk2) d.leak2 = lk2;   // v0.34
     if (boot.portb === 3 || boot.portc === 3) d.gps = { active: 1, speed: 12.4, sats: 9, fix: 1, baud: 9600, auto: 1, locked: 1, pinConflict: 0 };
     return d;
   }
@@ -67,7 +70,8 @@ PST.register('mock_sound', function (variant, ctx) {
     'POST /api/config': function (q, b) {
       // Feldnamen wie handleApiConfigPost(): flach, Funk als funk_*
       var d = PST.parseBody(b), rest = {};
-      if (d.leak_test != null) { leak.test(+d.leak_test); delete d.leak_test; }   // v0.21
+      if (d.leak_test != null) { leak.test(+d.leak_test, 0); delete d.leak_test; }   // v0.21
+      if (d.leak2_test != null) { leak.test(+d.leak2_test, 1); delete d.leak2_test; }   // v0.34
       if (d.funk_phrase) {   // v0.30: im Modul MD5 wie ELRS; hier nur fuer das Beispiel
         var h = 0; for (var i = 0; i < d.funk_phrase.length; i++) h = (h * 31 + d.funk_phrase.charCodeAt(i)) >>> 0;
         C.funk.uid = d.funk_phrase === 'Meine Bindphrase' ? '8f:34:b8:30:45:7a'

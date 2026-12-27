@@ -60,6 +60,8 @@ void test_role_duplicate_resolution() {
     TEST_ASSERT_FALSE(dup);   // zwei Kettenports sind erlaubt
     TEST_ASSERT_EQUAL_UINT8(UROLE_SPORT, uartRoleResolveSecond(UROLE_GPS, UROLE_SPORT, &dup));
     TEST_ASSERT_FALSE(dup);
+    TEST_ASSERT_EQUAL_UINT8(UROLE_LECK, uartRoleResolveSecond(UROLE_LECK, UROLE_LECK, &dup));
+    TEST_ASSERT_FALSE(dup);   // 1.13.0: zwei Leckfuehler (Port B und C)
 }
 
 void test_role_legacy_maps() {
@@ -430,6 +432,10 @@ void test_leak_sanitize_and_threshold() {
     TEST_ASSERT_EQUAL_INT32(3000, leakThrMilliVolts(5));
     TEST_ASSERT_EQUAL_INT32(0, leakThrMilliVolts(6));
     TEST_ASSERT_EQUAL_UINT8(LEAK_THR_COUNT, LuaMenu::optionCount(LEAK_THR_OPTIONS));
+    TEST_ASSERT_EQUAL_UINT8(LEAK_MODE_COUNT, LuaMenu::optionCount(LEAK_MODE_OPTIONS));   // 1.14.0
+    LeakConfig m2 = {2, 3, 5, 4};
+    leakSanitize(m2);
+    TEST_ASSERT_EQUAL_UINT8(2, m2.mode);
 }
 void test_leak_lua_fields() {
     static LuaItem items[LEAK_LUA_FIELDS];
@@ -449,6 +455,35 @@ void test_leak_lua_fields() {
     TEST_ASSERT_TRUE(m.write(42, 1));
     TEST_ASSERT_EQUAL_UINT8(1, tLeak.mode);
     TEST_ASSERT_EQUAL_INT(2, tLeakSaves);
+}
+// 1.13.0: zweiter Platz mit eigenen Einstellungen und Feldnamen
+static LeakConfig tLeak2 = LEAK_DEFAULT2;
+static bool tLeakSel2 = false;
+static bool tLeakSelected2() { return tLeakSel2; }
+void test_leak_lua_two_slots() {
+    static LuaItem items[2 * LEAK_LUA_FIELDS];
+    LuaMenu m(items, 2 * LEAK_LUA_FIELDS);
+    static const LeakLuaHooks h1 = {&tLeak, tLeakSave, tLeakSelected};
+    static const LeakLuaHooks h2 = {&tLeak2, tLeakSave, tLeakSelected2};
+    tLeak = LEAK_DEFAULT; tLeak2 = LEAK_DEFAULT2;
+    leakLuaAdd(m, 10, 2, &h1, 0, 'B');
+    leakLuaAdd(m, 20, 2, &h2, 1, 'C');
+    TEST_ASSERT_EQUAL_UINT8(2 * LEAK_LUA_FIELDS, m.size());
+    TEST_ASSERT_EQUAL_STRING("Leck B Versorgung", m.find(10)->name);
+    TEST_ASSERT_EQUAL_STRING("Leck C Telemetrie ID", m.find(22)->name);
+    TEST_ASSERT_EQUAL_UINT8(5, tLeak.teleId);
+    TEST_ASSERT_EQUAL_UINT8(6, tLeak2.teleId);
+    char buf[LUA_VIEW_BUF];
+    tLeakSel = true; tLeakSel2 = false;
+    TEST_ASSERT_FALSE(m.viewOf(*m.find(10), buf).hidden);
+    TEST_ASSERT_TRUE(m.viewOf(*m.find(20), buf).hidden);
+    TEST_ASSERT_TRUE(m.viewOf(*m.find(23), buf).hidden);
+    TEST_ASSERT_TRUE(m.write(22, 9));             // nur Platz 1
+    TEST_ASSERT_EQUAL_UINT8(9, tLeak2.teleId);
+    TEST_ASSERT_EQUAL_UINT8(5, tLeak.teleId);
+    TEST_ASSERT_TRUE(m.write(20, 1));
+    TEST_ASSERT_EQUAL_UINT8(1, tLeak2.mode);
+    TEST_ASSERT_EQUAL_UINT8(0, tLeak.mode);
 }
 
 // RC_Common 1.9.0: S.Port -> CRSF Umrechnungen
@@ -509,6 +544,7 @@ int main(int, char**) {
     RUN_TEST(test_backup_prune_per_kind);
     RUN_TEST(test_leak_sanitize_and_threshold);
     RUN_TEST(test_leak_lua_fields);
+    RUN_TEST(test_leak_lua_two_slots);
     RUN_TEST(test_sport_decode);
     return UNITY_END();
 }

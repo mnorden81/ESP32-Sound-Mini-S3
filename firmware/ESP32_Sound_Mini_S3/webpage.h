@@ -370,6 +370,7 @@ Sounds und Konfigurations-Backups liegen im Flash des Moduls.
 &#9888; Port C hatte dieselbe Rolle wie Port B und ist deshalb aus. S.Port, GPS und Raw laufen nur auf einem Port (CRSF darf auf beiden).
 </div>
 <div id="leak-rows" style="display:none;margin-top:8px"></div><!-- v0.21: Leckagesensor, Zeilen aus rc_common.js (rcLeakRows) -->
+<div id="leak-rows2" style="display:none;margin-top:8px"></div><!-- v0.34: zweiter Leckagesensor an Port C -->
 <div style="color:var(--yellow);font-size:12px;margin-top:8px">
 &#9888; Aenderungen an Port B/C wirken erst nach einem Neustart des Moduls.
 </div>
@@ -746,12 +747,15 @@ showLeakRows();
 function showLeakRows(){
 var el=document.getElementById('leak-rows'); if(!el)return;
 var pc=document.getElementById('portc-mode');
-var on=gi('portb-mode')===5||(pc&&pc.parentNode.style.display!=='none'&&gi('portc-mode')===5);
-el.style.display=on?'':'none';
+var lb=gi('portb-mode')===5,lc=!!(pc&&pc.parentNode.style.display!=='none'&&gi('portc-mode')===5);   // v0.34: je Port ein Fuehler
+el.style.display=lb?'':'none';
+var el2=document.getElementById('leak-rows2'); if(!el2)return;
+el2.style.display=lc?'':'none';
+var h=el2.querySelector('div[style]'); if(h) h.style.display=lb?'none':'';
 }
 function leakPost(o){
 xpost('/api/config',o,function(r){
-try{var p=JSON.parse(r);if(p.ok){toast(o.leak_test?'Test-Alarm 10 s':'Leckagesensor gespeichert');return;}}catch(e){}
+try{var p=JSON.parse(r);if(p.ok){toast((o.leak_test||o.leak2_test)?'Test-Alarm 10 s':'Leckagesensor gespeichert');return;}}catch(e){}
 toast('Fehler',1);
 });
 }
@@ -904,8 +908,10 @@ var rc=document.getElementById('row-portc-baud'); if(rc) rc.className='row'+(s.p
 var pd=document.getElementById('portc-dup'); if(pd) pd.style.display=s.portc_dup?'block':'none';
 if(s.portc_present===0){ ['portc-mode','portc-baud'].forEach(function(id){var e=document.getElementById(id); if(e&&e.parentNode) e.parentNode.style.display='none';}); if(pd) pd.style.display='none'; }
 var lk=document.getElementById('leak-rows');   // v0.21: Leckagesensor
-if(lk&&!lk._leak){ rcLeakRows(lk,{lbl:'lbl',btn:'btn btn-s',post:leakPost}); rcLeakPoll(lk,'/api/debug',function(d){return d.leak;}); }
-rcLeakFill(lk,s);
+var lk2=document.getElementById('leak-rows2');   // v0.34: Port C
+if(lk&&!lk._leak){ rcLeakRows(lk,{lbl:'lbl',btn:'btn btn-s',title:'Leck Port B',post:leakPost}); rcLeakPoll(lk,'/api/debug',function(d){return d.leak;}); }
+if(lk2&&!lk2._leak){ rcLeakRows(lk2,{lbl:'lbl',btn:'btn btn-s',title:'Leck Port C',pre:'leak2_',post:leakPost}); rcLeakPoll(lk2,'/api/debug',function(d){return d.leak2;}); }
+rcLeakFill(lk,s); rcLeakFill(lk2,s); showLeakRows();
 var si=document.getElementById('storage-info');
 if(si){
 var mb=function(b){return (b/1048576).toFixed(2)+' MB';};

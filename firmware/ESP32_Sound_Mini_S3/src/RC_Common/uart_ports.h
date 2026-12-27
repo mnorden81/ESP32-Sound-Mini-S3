@@ -7,7 +7,8 @@
 //   GPS    -> gps_speed (bei "Auto" sucht der Port die Baudrate selbst)
 //   Raw    -> UART offen, Firmware wertet nichts aus
 // S.Port, GPS und Raw laufen nur auf einem Port; doppelt gewaehlt bleibt
-// der zweite Port aus. CRSF darf auf beiden Ports laufen (Kette verzweigt).
+// der zweite Port aus. CRSF darf auf beiden Ports laufen (Kette verzweigt),
+// Leck seit 1.13.0 auch (je Port ein Fuehler, eigene Telemetrie-ID).
 // Rollen und Baudraten wirken erst nach einem Neustart.
 #ifndef RC_UART_PORTS_H
 #define RC_UART_PORTS_H
