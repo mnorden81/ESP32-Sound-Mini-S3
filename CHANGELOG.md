@@ -2,6 +2,10 @@
 
 Die Version wird bei jeder Änderung erhöht, weil sie als CRSF „Parameter Version Number“ an den Sender geht. Ab v0.09 gilt jede Version für S3 und C3. Neueste Version oben.
 
+## v0.35 (RC_Common 1.14.1)
+- **Schwelle bei „Modul S8050“ ausgeblendet (RC_Common 1.14.1).** Beim roten Modul wirkt die Schwelle nicht (nass ab 0,1 V fest). Die Zeile „Schwelle“ ist dann in der Weboberfläche und im Lua-Menü ausgeblendet, bei den anderen Versorgungen bleibt sie wie bisher.
+- Noch nicht auf Hardware getestet.
+
 ## v0.34 (RC_Common 1.14.0)
 - **Zwei Leckagesensoren getrennt (S3).** Die Rolle Leck geht jetzt an Port B und Port C gleichzeitig. Jeder Fühler hat eigene Einstellungen (Versorgung, Alarm nach, Schwelle, Telemetrie-ID) und meldet einen eigenen Alarm. Vorgabe Telemetrie-ID: Port B 5, Port C 6. Lua: Port B wie bisher Felder 62-67 („Leck B …“), Port C neu 68-73 („Leck C …“). WebUI: Blöcke „Leck Port B“ und „Leck Port C“. Der C3 hat keinen Port C, dort bleibt es bei einem Fühler an Port B.
 - Update von einer Version mit einem Fühler: Die bisherigen Einstellungen bleiben bei dem Port, der Leck hatte. Der andere bekommt eine Kopie mit der nächsten Telemetrie-ID.

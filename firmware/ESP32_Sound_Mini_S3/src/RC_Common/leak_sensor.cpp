@@ -44,6 +44,12 @@ static void luaLeakView(uint8_t a, LuaView& v, char*) {
     const LeakLuaHooks* h = luaLeakHooks(a);
     if (!h || !h->selected || !h->selected()) v.hidden = true;
 }
+// 1.14.1: Schwelle wirkt bei Modul S8050 nicht, dann ausgeblendet
+static void luaLeakViewThr(uint8_t a, LuaView& v, char* buf) {
+    luaLeakView(a, v, buf);
+    const LeakLuaHooks* h = luaLeakHooks(a);
+    if (h && h->cfg && h->cfg->mode == 2) v.hidden = true;
+}
 static void luaLeakViewState(uint8_t a, LuaView& v, char* buf) {
     luaLeakView(a, v, buf);
     v.text = leakIsActive(a >> 3) ? leakStateText(a >> 3) : "nach Neustart aktiv";
@@ -66,7 +72,7 @@ void leakLuaAdd(LuaMenu& m, uint8_t id, uint8_t parent, const LeakLuaHooks* hook
     LuaItem* st = m.info(id + 3, parent, LEAK_LUA_NAMES[n + 3], "");
     st->arg = a; st->view = luaLeakViewState;
     m.select(id + 4, parent, LEAK_LUA_NAMES[n + 4], "Aus;10 s", luaLeakGet, luaLeakSet, a + 3)->view = luaLeakView;
-    m.select(id + 5, parent, LEAK_LUA_NAMES[n + 5], LEAK_THR_OPTIONS, luaLeakGet, luaLeakSet, a + 4)->view = luaLeakView;
+    m.select(id + 5, parent, LEAK_LUA_NAMES[n + 5], LEAK_THR_OPTIONS, luaLeakGet, luaLeakSet, a + 4)->view = luaLeakViewThr;
 }
 
 #ifdef ARDUINO

@@ -455,6 +455,12 @@ void test_leak_lua_fields() {
     TEST_ASSERT_TRUE(m.write(42, 1));
     TEST_ASSERT_EQUAL_UINT8(1, tLeak.mode);
     TEST_ASSERT_EQUAL_INT(2, tLeakSaves);
+    // 1.14.1: bei Modul S8050 ist die Schwelle (47) ausgeblendet
+    TEST_ASSERT_FALSE(m.viewOf(*m.find(47), buf).hidden);
+    TEST_ASSERT_TRUE(m.write(42, 2));
+    TEST_ASSERT_TRUE(m.viewOf(*m.find(47), buf).hidden);
+    TEST_ASSERT_FALSE(m.viewOf(*m.find(43), buf).hidden);
+    TEST_ASSERT_TRUE(m.write(42, 1));
 }
 // 1.13.0: zweiter Platz mit eigenen Einstellungen und Feldnamen
 static LeakConfig tLeak2 = LEAK_DEFAULT2;

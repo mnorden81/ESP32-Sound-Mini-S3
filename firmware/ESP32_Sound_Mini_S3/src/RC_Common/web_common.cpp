@@ -303,15 +303,18 @@ function rcLeakRows(el,o){
   rcFillSelect(q('mode'),RC_LEAK_MODES,0);rcFillSelect(q('thr'),RC_LEAK_THR,4);
   var s='';for(var i=1;i<=30;i++)s+='<option value="'+i+'">'+i+'</option>';q('sec').innerHTML=s;q('sec').value='3';
   s='';for(i=0;i<=31;i++)s+='<option value="'+i+'">'+i+'</option>';q('tid').innerHTML=s;q('tid').value=o.pre==='leak_'?'5':'6';
-  ['mode','sec','thr','tid'].forEach(function(n){q(n).onchange=function(){if(o.post)o.post(rcLeakCollect(el));};});
+  ['mode','sec','thr','tid'].forEach(function(n){q(n).onchange=function(){rcLeakThrShow(el);if(o.post)o.post(rcLeakCollect(el));};});
+  rcLeakThrShow(el);
   q('test').onclick=function(){var d={};d[o.pre+'test']=1;if(o.post)o.post(d);};
 }
+function rcLeakThrShow(el){var t=el.querySelector('[data-l="thr"]'),m=el.querySelector('[data-l="mode"]');if(t&&m)t.parentNode.style.display=m.value==='2'?'none':'';}
 function rcLeakFill(el,d){
   var p=el&&el._leak?el._leak.pre:'leak_';
   if(!el||!d||d[p+'mode']===undefined)return;
   function q(n){return el.querySelector('[data-l="'+n+'"]');}
   q('mode').value=String(d[p+'mode']);q('sec').value=String(d[p+'sec']);q('tid').value=String(d[p+'tid']);
   if(d[p+'thr']!==undefined)q('thr').value=String(d[p+'thr']);
+  rcLeakThrShow(el);
 }
 function rcLeakCollect(el){
   var p=el._leak?el._leak.pre:'leak_',r={};
