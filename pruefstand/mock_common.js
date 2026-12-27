@@ -341,6 +341,7 @@ PST.leak = function (o) {
       set: { luaLeakSet: function (a, v) { var n = a >> 3, i = a & 7; if (i === 3) { testUntil[n] = v ? Date.now() + 10000 : 0; return; } slots[n].cfg[key(n, i)] = v; } },
       views: {
         luaLeakView: function (it, v) { if (!slots[it.arg >> 3].selected()) v.hidden = true; },
+        luaLeakViewThr: function (it, v) { var n = it.arg >> 3; if (!slots[n].selected() || slots[n].cfg[key(n, 0)] === 2) v.hidden = true; },   // 1.14.1
         luaLeakViewState: function (it, v) { var n = it.arg >> 3; if (!slots[n].selected()) v.hidden = true; var s = status(n); v.text = s ? s.state : 'nach Neustart aktiv'; }
       }
     }
