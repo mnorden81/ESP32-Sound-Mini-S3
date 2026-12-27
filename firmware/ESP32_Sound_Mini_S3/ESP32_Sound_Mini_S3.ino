@@ -89,7 +89,7 @@
 #include "mem_info.h"
 #include "sound_map.h"
 
-uint16_t Version = 33; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
+uint16_t Version = 34; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
 char versionString[6];
 // Port C (GPS) kann beim Mini nicht mit Port A kollidieren (CRSF-only). Die
 // Variable bleibt, weil die Weboberflaeche sie im Debug-JSON meldet.
@@ -237,7 +237,8 @@ static constexpr uint8_t FUNK_FI          = 47;
 static constexpr uint8_t LIPO_FI          = 55;   // v0.18
 static constexpr uint8_t FACTORY_FI       = 58;   // v0.19: Ordner "Werkseinstellung" (58-61)
 static constexpr uint8_t LEAK_FI          = 62;   // v0.21: Leckagesensor (62-67, Ordner Einstellungen)
-static constexpr uint8_t CRSF_PARAM_COUNT = 67;
+static constexpr uint8_t LEAK2_FI         = 68;   // v0.34: Leckagesensor Port C (68-73)
+static constexpr uint8_t CRSF_PARAM_COUNT = 73;
 
 // ── CRSF-Geraeteadresse + Ping-Slot aus der WM-Adresse (Wilhelm-Meier-Schema) ──
 // Adresse = 0xC0 + WM-Adresse, Slot = WM-Adresse * 2. Die Ping-Antwort wird
@@ -578,15 +579,18 @@ static void    luaViewSport(uint8_t, LuaView& v, char*) {
     if (!on) v.hidden = true;
 }
 
-// v0.21: Leckagesensor, Felder nur sichtbar, wenn Port B oder C die Rolle Leck hat
-static bool leakRoleSelected() {
-    if (uartRoleClamp(config.PortB_Role) == UROLE_LECK) return true;
+// v0.21: Leckagesensor, Felder nur sichtbar, wenn der Port die Rolle Leck hat
+// v0.34: je Port ein Fuehler, Felder nur bei Rolle Leck am jeweiligen Port
+static bool leakRoleSelectedB() { return uartRoleClamp(config.PortB_Role) == UROLE_LECK; }
+static bool leakRoleSelectedC() {
 #if HAS_PORT_C
-    if (uartRoleClamp(config.PortC_Role) == UROLE_LECK) return true;
-#endif
+    return uartRoleClamp(config.PortC_Role) == UROLE_LECK;
+#else
     return false;
+#endif
 }
-static const LeakLuaHooks LEAK_HOOKS = {&config.Leak, markDirty, leakRoleSelected};
+static const LeakLuaHooks LEAK_HOOKS  = {&config.Leak,  markDirty, leakRoleSelectedB};
+static const LeakLuaHooks LEAK2_HOOKS = {&config.Leak2, markDirty, leakRoleSelectedC};
 
 // ── Sound-Zuordnung (v0.12, Felder 58-61) ───────────────────────────────
 // "Platz" waehlt nur aus, welcher Platz gerade bearbeitet wird (nicht
@@ -815,8 +819,9 @@ static void buildLuaMenu() {
     static_assert(LIPO_FI + 2 + 1 == FACTORY_FI, "Werkseinstellung direkt hinter LiPo");
     static_assert(FACTORY_FI + 3 + 1 == LEAK_FI, "Leck direkt hinter Werkseinstellung");
     // v0.21: Leckagesensor (RC_Common leak_sensor, gleich in allen Modulen)
-    leakLuaAdd(m, LEAK_FI, E, &LEAK_HOOKS);
-    static_assert(LEAK_FI + LEAK_LUA_FIELDS - 1 == CRSF_PARAM_COUNT, "CRSF-Feld-IDs passen nicht zu buildLuaMenu()");
+    leakLuaAdd(m, LEAK_FI, E, &LEAK_HOOKS, 0, 'B');
+    leakLuaAdd(m, LEAK2_FI, E, &LEAK2_HOOKS, 1, 'C');   // v0.34: zweiter Fuehler an Port C
+    static_assert(LEAK_FI + LEAK_LUA_FIELDS == LEAK2_FI && LEAK2_FI + LEAK_LUA_FIELDS - 1 == CRSF_PARAM_COUNT, "CRSF-Feld-IDs passen nicht zu buildLuaMenu()");
 }
 
 // WLAN-Taste: wartet nach dem Start WIFI_BUTTON_WINDOW_MS auf einen
@@ -955,7 +960,8 @@ void setup() {
     // S.Port/GPS/Raw doppelt gewaehlt -> Port C bleibt aus.
     sportLipoUsePollIds(config.sport_poll_id);
     sportLipoUseSourceIndex(&config.sport_src);   // v0.18
-    leakUseConfig(&config.Leak);                  // v0.21: Leckagesensor
+    leakUseConfig(&config.Leak, 0);               // v0.21: Leckagesensor Port B
+    leakUseConfig(&config.Leak2, 1);              // v0.34: Leckagesensor Port C
     uartPorts[0].role = PortB_Role_boot; uartPorts[0].baud = PortB_Baud_boot;
     uartPorts[1].role = PortC_Role_boot; uartPorts[1].baud = PortC_Baud_boot;
     uartPortsBegin(uartPorts, 2, crsf, true);

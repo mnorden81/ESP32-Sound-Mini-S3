@@ -30,7 +30,8 @@ uint8_t     uartRoleClamp(int raw);
 // Vorschlag beim Wechsel der Rolle: Protokoll-Baudrate, bei GPS
 // UART_BAUD_AUTO (0 = keine, Baudrate unveraendert)
 uint32_t    uartRoleDefaultBaud(uint8_t role);
-// Rolle darf nur auf einem Port laufen (S.Port, GPS, Raw haben einen Zustand)
+// Rolle darf nur auf einem Port laufen (S.Port, GPS, Raw haben einen Zustand).
+// Leck darf seit 1.13.0 auf beiden Ports laufen (je ein Fuehler).
 bool        uartRoleSingleInstance(uint8_t role);
 
 // Zwei Ports mit Rolle: gleiche Einzel-Rolle auf beiden -> zweiter Port aus.
