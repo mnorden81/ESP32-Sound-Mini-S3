@@ -21,6 +21,7 @@ LIB="$R/CRSF_ESP32/crsf_esp32.cpp $R/uart_roles.cpp $R/lua_menu.cpp $R/status_le
 "$CXX" $FLAGS "$T/test_funk.cpp"    "$B/unity.o" -o "$B/test_funk"
 "$CXX" $FLAGS "$T/test_funk_wm.cpp" "$B/unity.o" -o "$B/test_funk_wm"
 "$CXX" $FLAGS "$T/test_restart.cpp" "$B/unity.o" -o "$B/test_restart"
+"$CXX" $FLAGS "$T/test_wifi_jumper.cpp" "$B/unity.o" -o "$B/test_wifi_jumper"
 "$B/test_crsf"
 "$B/test_common"
 "$B/test_gps"
@@ -28,3 +29,4 @@ LIB="$R/CRSF_ESP32/crsf_esp32.cpp $R/uart_roles.cpp $R/lua_menu.cpp $R/status_le
 "$B/test_funk"
 "$B/test_funk_wm"
 "$B/test_restart"
+"$B/test_wifi_jumper"
