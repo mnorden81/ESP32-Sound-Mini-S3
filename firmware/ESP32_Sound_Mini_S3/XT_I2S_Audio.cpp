@@ -1061,6 +1061,21 @@ void XT_I2S_Class::StopFade(XT_PlayListItem_Class *Sound)
     }
 }
 
+// Vor einem gewollten Neustart (RC_Common rc_restart.h): alle laufenden
+// Sounds wie StopFade() weich ausblenden, damit es beim Neustart nicht knackt.
+void XT_I2S_Class::FadeAllSounds()
+{
+    PlaylistLockGuard lock;
+    for (XT_PlayListItem_Class *p = FirstPlayListItem; p != nullptr; p = p->NextItem)
+    {
+        if (p->Playing && !p->Stopping)
+        {
+            p->FadeLeft = FADE_SAMPLES;
+            p->Stopping = true;
+        }
+    }
+}
+
 int16_t CheckTopBottomedOut(int32_t Sample)
 {
     if (Sample > 32767)

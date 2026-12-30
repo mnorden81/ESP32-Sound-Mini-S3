@@ -99,6 +99,12 @@ PST.mergeLua = function (dst) {
     var s = arguments[i];
     ['get', 'set', 'views'].forEach(function (k) { dst[k] = dst[k] || {}; PST.merge(dst[k], s[k] || {}); });
   }
+  // RC_Common 1.15.0: Lua "Neustart" (rc_restart.h) in allen Modulen gleich
+  dst.get = dst.get || {}; dst.set = dst.set || {};
+  if (!dst.get.luaGetRestart) dst.get.luaGetRestart = function () { return PST._restart || 0; };
+  if (!dst.set.luaSetRestart) dst.set.luaSetRestart = function (a, v) {
+    if (v) { PST._restart = 1; setTimeout(function () { PST._restart = 0; PST.reboot(); }, 500); }
+  };
   return dst;
 };
 

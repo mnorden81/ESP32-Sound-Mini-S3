@@ -26,4 +26,30 @@ private:
     bool          pending = false;
 };
 
+// WLAN-Jumper (seit 1.15.0): Steckbruecke bzw. Schalter gegen GND, z. B.
+// GPIO13 auf den Ziege-One-Platinen. Meldet nur Aenderungen, und erst wenn
+// der Pegel WIFI_JUMPER_STABLE_MS lang gleich war (Wackeln schaltet nichts).
+// Gesteckt = WLAN an, abgezogen = die Einstellungen ("Dauerhaft an",
+// Auto-WLAN) gelten wieder. Den Zustand beim Start wertet das Projekt
+// selbst aus (begin()), danach loest erst eine Aenderung etwas aus.
+static constexpr unsigned long WIFI_JUMPER_STABLE_MS = 500;
+static constexpr uint8_t WJ_EV_NONE = 0;
+static constexpr uint8_t WJ_EV_ON   = 1;   // Jumper gesteckt
+static constexpr uint8_t WJ_EV_OFF  = 2;   // Jumper abgezogen
+class WifiJumper {
+public:
+    void begin(bool on, unsigned long nowMs) { state = raw = on; sinceMs = nowMs; }
+    // Jeden Loop aufrufen, on = Pin auf GND.
+    uint8_t update(bool on, unsigned long nowMs) {
+        if (on != raw) { raw = on; sinceMs = nowMs; return WJ_EV_NONE; }
+        if (on == state || nowMs - sinceMs < WIFI_JUMPER_STABLE_MS) return WJ_EV_NONE;
+        state = on;
+        return on ? WJ_EV_ON : WJ_EV_OFF;
+    }
+    bool on() const { return state; }
+private:
+    bool          state   = false;
+    bool          raw     = false;
+    unsigned long sinceMs = 0;
+};
 #endif

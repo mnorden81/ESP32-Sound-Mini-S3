@@ -91,6 +91,7 @@ void factoryLuaAdd(LuaMenu& m, uint8_t id) {
 #include <nvs_flash.h>
 #include <string.h>
 #include <stdlib.h>
+#include "rc_restart.h"
 
 static const RcFactoryConfig* fcfg = nullptr;
 static bool          fUndo    = false;
@@ -281,7 +282,7 @@ void rcFactoryLoop() {
     else doUndo();
     fWhat = 0;
     delay(100);
-    ESP.restart();
+    rcRestartNow(false);   // 1.15.0: leise, WLAN bleibt an, NICHT speichern
 }
 
 // ── Web ────────────────────────────────────────────────────────────────

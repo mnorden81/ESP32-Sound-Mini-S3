@@ -85,11 +85,12 @@
 #include "src/RC_Common/status_led.h"
 #include "src/RC_Common/funk_link.h"     // v0.14: Funk (ESP-NOW)
 #include "src/RC_Common/factory_reset.h" // v0.19: Werkseinstellung + Rueckhol-Kopie
+#include "src/RC_Common/rc_restart.h"    // v0.36: einheitlicher Neustart
 #include "sound_store.h"
 #include "mem_info.h"
 #include "sound_map.h"
 
-uint16_t Version = 35; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
+uint16_t Version = 36; // Firmware-Version fuer Web-/Lua-Anzeige: major*100+minor (16 -> "0.16")
 char versionString[6];
 // Port C (GPS) kann beim Mini nicht mit Port A kollidieren (CRSF-only). Die
 // Variable bleibt, weil die Weboberflaeche sie im Debug-JSON meldet.
@@ -238,7 +239,8 @@ static constexpr uint8_t LIPO_FI          = 55;   // v0.18
 static constexpr uint8_t FACTORY_FI       = 58;   // v0.19: Ordner "Werkseinstellung" (58-61)
 static constexpr uint8_t LEAK_FI          = 62;   // v0.21: Leckagesensor (62-67, Ordner Einstellungen)
 static constexpr uint8_t LEAK2_FI         = 68;   // v0.34: Leckagesensor Port C (68-73)
-static constexpr uint8_t CRSF_PARAM_COUNT = 73;
+static constexpr uint8_t RESTART_FI       = 74;   // v0.36: Neustart (Hauptmenue)
+static constexpr uint8_t CRSF_PARAM_COUNT = 74;
 
 // ── CRSF-Geraeteadresse + Ping-Slot aus der WM-Adresse (Wilhelm-Meier-Schema) ──
 // Adresse = 0xC0 + WM-Adresse, Slot = WM-Adresse * 2. Die Ping-Antwort wird
@@ -425,6 +427,10 @@ static uint8_t luaGetVolume(uint8_t s)              { return (uint8_t)constrain(
 static void    luaSetVolume(uint8_t s, uint8_t v)   { config.Volumen_Sound[s] = v; markDirty(); }
 static uint8_t luaGetPlayMode(uint8_t s)            { return (uint8_t)constrain(config.Mode_Sound[s], 0, 2); }
 static void    luaSetPlayMode(uint8_t s, uint8_t v) { config.Mode_Sound[s] = v; markDirty(); }
+// v0.36: Lua "Neustart" (RC_Common rc_restart.h): speichert und startet 500 ms
+// spaeter neu, ein eingeschaltetes WLAN bleibt an
+static uint8_t luaGetRestart(uint8_t)            { return rcRestartPending() ? 1 : 0; }
+static void    luaSetRestart(uint8_t, uint8_t v) { if (v) rcRestartRequest(); }
 // "Test Sound" wirkt sofort und wird nicht gespeichert
 static uint8_t luaGetTest(uint8_t s)                { return testSoundActive[s] ? 1 : 0; }
 static void    luaSetTest(uint8_t s, uint8_t v)     { if (v == 1) Sound_on_web[s] = true; testSoundActive[s] = (v == 1); }
@@ -821,8 +827,18 @@ static void buildLuaMenu() {
     // v0.21: Leckagesensor (RC_Common leak_sensor, gleich in allen Modulen)
     leakLuaAdd(m, LEAK_FI, E, &LEAK_HOOKS, 0, 'B');
     leakLuaAdd(m, LEAK2_FI, E, &LEAK2_HOOKS, 1, 'C');   // v0.34: zweiter Fuehler an Port C
-    static_assert(LEAK_FI + LEAK_LUA_FIELDS == LEAK2_FI && LEAK2_FI + LEAK_LUA_FIELDS - 1 == CRSF_PARAM_COUNT, "CRSF-Feld-IDs passen nicht zu buildLuaMenu()");
+    // v0.36: Neustart (wie CRSF-Router), wirkt 500 ms nach der Antwort
+    m.select(RESTART_FI, 0, "Neustart", "Nein;Jetzt", luaGetRestart, luaSetRestart);
+    static_assert(LEAK_FI + LEAK_LUA_FIELDS == LEAK2_FI && LEAK2_FI + LEAK_LUA_FIELDS == RESTART_FI && RESTART_FI == CRSF_PARAM_COUNT, "CRSF-Feld-IDs passen nicht zu buildLuaMenu()");
 }
+
+// v0.36: einheitlicher Neustart (RC_Common rc_restart.h): offene Einstellungen
+// speichern (auch beim Firmware-Update, vorher gingen Aenderungen der letzten
+// 0,5 s verloren), Sounds weich ausblenden; war der WLAN-AP an, ist er danach
+// sofort wieder an.
+static void restartQuiet() { I2SAudio.FadeAllSounds(); delay(150); }
+static bool restartApActive() { return WebServerManager::isApActive(); }
+static const RcRestartConfig RESTART_CFG = {saveConfig, restartQuiet, restartApActive};
 
 // WLAN-Taste: wartet nach dem Start WIFI_BUTTON_WINDOW_MS auf einen
 // Druck der BOOT-Taste (GPIO0) und laesst dabei die RGB-LED blau blinken.
@@ -927,6 +943,7 @@ void setup() {
 
     soundStoreBegin();
     rcFactoryBegin(FACTORY_CFG);   // v0.19
+    rcRestartBegin(RESTART_CFG);   // v0.36: liest den WLAN-Merker vom letzten Neustart
     soundMapApplyAll();   // v0.12: Dateinamen je Platz aus der Konfiguration
     LoadFiles();
 
@@ -936,6 +953,8 @@ void setup() {
 
     if (config.WifiAlwaysOn) {
         Serial.println("WLAN dauerhaft aktiv (config.WifiAlwaysOn) - schalte AP ein...");
+        WebServerManager::enableAP();
+    } else if (rcRestartKeepAp()) {   // v0.36: gewollter Neustart mit WLAN an
         WebServerManager::enableAP();
     } else if (waitForWifiButton()) {
         Serial.println("AP Modus (BOOT-Taste nach dem Start gedrueckt)...");
@@ -1016,6 +1035,7 @@ static void updateLed() {
 void loop() {
     currentTime = millis();
     rcFactoryLoop();   // v0.19: Werkseinstellung/Rueckholen, startet danach neu
+    rcRestartLoop();   // v0.36: Neustart aus Web/Lua, 500 ms nach der Antwort
     if (WebServerManager::isApActive()) WebServerManager::Webpage();
 
     // Port B/C: S.Port und GPS einlesen (RC_Common, ohne aktive Rolle ohne Wirkung)
