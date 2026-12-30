@@ -371,8 +371,8 @@ Sounds und Konfigurations-Backups liegen im Flash des Moduls.
 </div>
 <div id="leak-rows" style="display:none;margin-top:8px"></div><!-- v0.21: Leckagesensor, Zeilen aus rc_common.js (rcLeakRows) -->
 <div id="leak-rows2" style="display:none;margin-top:8px"></div><!-- v0.34: zweiter Leckagesensor an Port C -->
-<div style="color:var(--yellow);font-size:12px;margin-top:8px">
-&#9888; Aenderungen an Port B/C wirken erst nach einem Neustart des Moduls.
+<div style="color:var(--yellow);font-size:12px;margin-top:8px" id="portbc-restart">
+&#9888; Aenderungen an Port B/C wirken erst nach einem Neustart des Moduls. <a href="#" onclick="rcRestart('portbc-restart');return false">Jetzt neu starten</a>
 </div>
 </div>
 <button class="btn btn-p" onclick="saveSettings()">Speichern</button>
@@ -418,6 +418,16 @@ Datei exportieren.
 </div>
 </div>
 
+<div class="card" style="margin-top:10px">
+<div class="card-title">Neustart</div>
+<button class="btn btn-s" onclick="rcRestart('restart-msg')">&#8635; Modul neu starten</button>
+<div id="restart-msg" style="font-size:12px;margin-top:8px"></div>
+<div style="font-size:12px;color:var(--sub);margin-top:8px">
+Speichert offene Einstellungen, blendet laufende Sounds aus und startet das
+Modul neu (auch im Lua-Menue: "Neustart"). Ein eingeschaltetes WLAN ist
+danach sofort wieder an, die Seite laedt neu, sobald das Modul antwortet.
+</div>
+</div>
 <div class="card" style="margin-top:10px">
 <div class="card-title">Werkseinstellung</div>
 <div id="rc-factory"></div>
@@ -823,7 +833,7 @@ if(m===1||m===2) document.getElementById('fk-help').textContent+=' Optional: Mit
 function delFunkPhrase(){   // v0.31: Bindephrase entfernen, dann gilt wieder die Kennung
 xpost('/api/config',{funk_phrase_clear:1},function(){
 var h=document.getElementById('fk-hint');
-h.textContent='Bindephrase geloescht, es gilt wieder die Kennung (nach einem Neustart).'; h.style.color='var(--green)';
+h.innerHTML='Bindephrase geloescht, es gilt wieder die Kennung (nach einem Neustart). <a href="#" onclick="rcRestart(\'fk-hint\');return false">Jetzt neu starten</a>'; h.style.color='var(--green)';
 loadConfig();
 });
 }
@@ -833,7 +843,7 @@ if(!ph.trim()){alert('Bitte die Bindephrase eintragen.');return;}
 xpost('/api/config',{funk_phrase:ph},function(){
 document.getElementById('fk-phrase').value='';
 var h=document.getElementById('fk-hint');
-h.textContent='Bindephrase uebernommen, wirkt nach einem Neustart des Moduls.'; h.style.color='var(--green)';
+h.innerHTML='Bindephrase uebernommen, wirkt nach einem Neustart des Moduls. <a href="#" onclick="rcRestart(\'fk-hint\');return false">Jetzt neu starten</a>'; h.style.color='var(--green)';
 loadConfig();
 });
 }
@@ -842,7 +852,7 @@ var id=Math.max(1,Math.min(255,gi('fk-id')||1));
 var d={funk_mode:gi('fk-mode'),funk_id:id,funk_ch:gi('fk-ch'),funk_pwr:gi('fk-pwr'),funk_rate:gi('fk-rate'),funk_back:gi('fk-back')};
 xpost('/api/config',d,function(){
 var h=document.getElementById('fk-hint');
-h.textContent='Gespeichert, wirkt nach einem Neustart des Moduls.'; h.style.color='var(--green)';
+h.innerHTML='Gespeichert, wirkt nach einem Neustart des Moduls. <a href="#" onclick="rcRestart(\'fk-hint\');return false">Jetzt neu starten</a>'; h.style.color='var(--green)';
 loadConfig();
 });
 }

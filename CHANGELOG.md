@@ -2,6 +2,12 @@
 
 Die Version wird bei jeder Änderung erhöht, weil sie als CRSF „Parameter Version Number“ an den Sender geht. Ab v0.09 gilt jede Version für S3 und C3. Neueste Version oben.
 
+## v0.36 (RC_Common 1.15.0)
+- **Neustart neu: Taste und Lua-Feld.** Bisher ließ sich das Modul nur durch Strom aus neu starten, obwohl Port B/C und Funk „wirkt nach Neustart“ sagen. Jetzt gibt es die Taste „Modul neu starten“ (Reiter „Einstellung“, über der Werkseinstellung), Links „Jetzt neu starten“ bei Port B/C und Funk und das Lua-Feld „Neustart“ (Nein/Jetzt, ID 74, wie beim CRSF-Router). Vor dem Neustart speichert das Modul offene Einstellungen und blendet laufende Sounds weich aus (kein Knacken).
+- **Firmware-Update speichert vorher.** Lua-Änderungen der letzten 0,5 s (nach einem Sound-Upload noch länger) gingen beim Neustart nach dem Update verloren. Jetzt speichert das Modul vor jedem Neustart (RC_Common 1.15.0).
+- **WLAN bleibt nach einem Neustart an.** War das WLAN vor dem Neustart an (auch nur per BOOT-Taste, Lua oder Auto-WLAN), ist es danach sofort wieder an. Die Seite wartet, bis das Modul antwortet, und lädt dann neu. Nach Strom aus gilt wie bisher „Dauerhaft an“ bzw. die BOOT-Taste.
+- Noch nicht auf Hardware getestet.
+
 ## v0.35 (RC_Common 1.14.1)
 - **Schwelle bei „Modul S8050“ ausgeblendet (RC_Common 1.14.1).** Beim roten Modul wirkt die Schwelle nicht (nass ab 0,1 V fest). Die Zeile „Schwelle“ ist dann in der Weboberfläche und im Lua-Menü ausgeblendet, bei den anderen Versorgungen bleibt sie wie bisher.
 - Noch nicht auf Hardware getestet.

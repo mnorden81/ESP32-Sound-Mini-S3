@@ -20,6 +20,7 @@
 #include "sound_map.h"       // v0.12: Sound-Zuordnung
 #include "src/RC_Common/funk_link.h"   // v0.14: Funk (ESP-NOW)
 #include "src/RC_Common/factory_reset.h"   // v0.19: Werkseinstellung
+#include "src/RC_Common/rc_restart.h"      // v0.36: einheitlicher Neustart
 extern FunkLink funk;
 extern uint8_t FunkMode_boot;
 
@@ -121,6 +122,13 @@ void WebServerManager::begin(const char* apSsid, const char* apPassword) {
   // die SD-Backups (das Mini hat keine SD-Karte)
   cfgBackupRegister(server);
   rcFactoryRegister(server);   // v0.19: /api/factory, Werkseinstellung + Rueckholen
+  // v0.36: Neustart (RC_Common rc_restart.h): Antwort geht hinaus, 500 ms
+  // spaeter speichert rcRestartLoop(), blendet aus und startet neu
+  server.on("/api/restart", HTTP_POST, []() {
+    server.sendHeader("Cache-Control", "no-cache");
+    server.send(200, "application/json", "{\"ok\":true}");
+    rcRestartRequest();
+  });
   // Manueller WLAN-Schalter (Web-Tab "WiFi"/Lua-Feld 174).
   server.on("/api/wifi_enable", HTTP_POST, []() { WebServerManager::handleApiWifiEnable(); });
   // Ein fehlgeschlagener AP-Start (z.B. WiFi-Treiber/Heap zum Zeitpunkt des
