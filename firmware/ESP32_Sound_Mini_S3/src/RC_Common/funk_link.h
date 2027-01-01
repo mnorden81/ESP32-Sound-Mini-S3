@@ -197,7 +197,7 @@ private:
     void flushBundle();
     bool seqStep(Peer& p, uint16_t seq, bool bundle, uint32_t now);
     void deliver(const uint8_t* f, uint8_t n, bool dropRc);
-    bool espSend(const uint8_t* mac, const uint8_t* data, size_t len);
+    bool espSend(const uint8_t* mac, const uint8_t* data, size_t len, bool prio = false);
     void radioStart();
     void radioRestart(const char* why);
     bool isPartner(const Peer& p) const;

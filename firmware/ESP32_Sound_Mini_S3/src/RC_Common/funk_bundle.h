@@ -21,7 +21,8 @@ struct FunkBundle {
     uint8_t  len = 0;          // 0 = leer, sonst Flags-Byte + Frames
     uint32_t firstMs = 0;      // Zeit des ersten Frames
     bool     hasRc = false;    // enthaelt ein Kanal-Frame (0x16)
-    void clear() { len = 0; hasRc = false; }
+    bool     hasOther = false; // 1.15.2: enthaelt ein anderes Frame (Lua, Telemetrie, ...)
+    void clear() { len = 0; hasRc = false; hasOther = false; }
     bool empty() const { return len <= 1; }
     bool fits(uint8_t n) const { return (uint16_t)(len ? len : 1) + n <= FUNK_BUNDLE_MAX; }
     // Frame anhaengen (n = ganze CRSF-Laenge). false, wenn es nicht passt.
@@ -30,7 +31,7 @@ struct FunkBundle {
         if (!len) { buf[0] = 0; len = 1; firstMs = now; }
         for (uint8_t i = 0; i < n; i++) buf[len + i] = f[i];
         len += n;
-        if (f[2] == 0x16) hasRc = true;
+        if (f[2] == 0x16) hasRc = true; else hasOther = true;
         return true;
     }
     // Faellig: Kanal-Frame drin oder lange genug gewartet
