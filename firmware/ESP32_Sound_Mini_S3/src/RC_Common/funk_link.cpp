@@ -227,6 +227,15 @@ void FunkLink::radioStart() {
     esp_wifi_set_max_tx_power(cfg_.pwr * 4);   // Einheit 0,25 dBm
     esp_now_register_recv_cb(onRecvCb);
     esp_now_register_send_cb(onSentCb);
+    // 1.15.2: 6 Mbit/s statt 1 Mbit/s (wie im WM-Modus). Eine Zentrale
+    // schickt jedes Buendel einzeln an jeden Teilnehmer (4 Teilnehmer =
+    // 400 Pakete/s); mit 1 Mbit/s war die Luft am D1 Mini so voll, dass
+    // rund 40 % der Buendel wegen der Sendebremse ausfielen. Empfangen
+    // koennen alle Teile jede Rate, aeltere Firmware bleibt kompatibel.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_6M);
+#pragma GCC diagnostic pop
     esp_now_peer_info_t pi = {};
     memcpy(pi.peer_addr, BCAST, 6);
     pi.channel = cfg_.ch;
