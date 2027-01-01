@@ -108,6 +108,7 @@ static constexpr uint32_t ACK_WAIT_MS  = 2000;   // Selbstheilung: so lange gar 
 static constexpr uint16_t ERR_RUN_MAX  = 50;     //   bzw. so oft hintereinander echte Sendefehler
 static constexpr uint32_t RESTART_GAP_MS = 10000;   // hoechstens ein Neustart je 10 s
 static constexpr int32_t  TX_OPEN_MAX  = 6;      // 1.15.1: so viele Pakete gleichzeitig unterwegs
+static constexpr int32_t  TX_OPEN_PRIO = 16;     // 1.15.2: Lua/Telemetrie/Kommandos duerfen mehr
 
 struct FunkRxItem { uint8_t mac[6]; int8_t rssi; uint8_t len; uint8_t data[RXQ_DATA]; };
 
@@ -179,13 +180,15 @@ void FunkLink::onSentRaw(bool ok, bool unicast) {
 // Jedes Senden laeuft hier durch: zaehlt fuer die Selbstheilung mit.
 // 1.15.1: Sendebremse. Sind schon TX_OPEN_MAX Pakete ohne Quittung
 // unterwegs, wird das Paket ausgelassen (txBusy_, kein Fehler): Kanal-
-// Frames kommen ohnehin alle paar ms neu. ESP_ERR_ESPNOW_NO_MEM (Warte-
+// Frames kommen ohnehin alle paar ms neu. 1.15.2: Pakete mit anderen
+// Frames (prio: Lua-Anfragen, Kommandos, Telemetrie) duerfen bis
+// TX_OPEN_PRIO offen sein, sonst lief das Lua-Menue ueber Funk langsam. ESP_ERR_ESPNOW_NO_MEM (Warte-
 // schlange des Funkteils voll) zaehlt ebenfalls nur als Stau.
-bool FunkLink::espSend(const uint8_t* mac, const uint8_t* data, size_t len) {
+bool FunkLink::espSend(const uint8_t* mac, const uint8_t* data, size_t len, bool prio) {
     uint32_t cb = cbCount_;
     int32_t open = (int32_t)(submitCount_ - cb);
     if (open < 0) { submitCount_ = cb; open = 0; }   // spaete Quittungen nach Neustart
-    if (open >= TX_OPEN_MAX) { txBusy_++; return false; }
+    if (open >= (prio ? TX_OPEN_PRIO : TX_OPEN_MAX)) { txBusy_++; return false; }
     esp_err_t e = esp_now_send(mac, data, len);
     if (e == ESP_OK) {
         if (open == 0) waitSinceMs_ = millis();   // erste offene Quittung
@@ -224,6 +227,15 @@ void FunkLink::radioStart() {
     esp_wifi_set_max_tx_power(cfg_.pwr * 4);   // Einheit 0,25 dBm
     esp_now_register_recv_cb(onRecvCb);
     esp_now_register_send_cb(onSentCb);
+    // 1.15.2: 6 Mbit/s statt 1 Mbit/s (wie im WM-Modus). Eine Zentrale
+    // schickt jedes Buendel einzeln an jeden Teilnehmer (4 Teilnehmer =
+    // 400 Pakete/s); mit 1 Mbit/s war die Luft am D1 Mini so voll, dass
+    // rund 40 % der Buendel wegen der Sendebremse ausfielen. Empfangen
+    // koennen alle Teile jede Rate, aeltere Firmware bleibt kompatibel.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_6M);
+#pragma GCC diagnostic pop
     esp_now_peer_info_t pi = {};
     memcpy(pi.peer_addr, BCAST, 6);
     pi.channel = cfg_.ch;
@@ -432,7 +444,7 @@ void FunkLink::sendFrame(const uint8_t* f, uint8_t n) {
             memcpy(pkt + hl, f, n);
             built = true;
         }
-        if (espSend(p.mac, pkt, hl + n)) cnt_.sent++;
+        if (espSend(p.mac, pkt, hl + n, f[2] != 0x16)) cnt_.sent++;
     }
     if (!any) { noPeer_++; return; }
     if (anyBundle) {
@@ -451,11 +463,12 @@ void FunkLink::flushBundle() {
     bundle_.buf[0] = (role_ == FUNK_ZENTRALE) ? elrs_.flags(now) : 0;
     memcpy(pkt + hl, bundle_.buf, bundle_.len);
     size_t len = hl + bundle_.len;
+    const bool prio = bundle_.hasOther;   // 1.15.2
     bundle_.clear();
     bundlesOut_++;
     for (auto& p : peers_) {
         if (!reachable(p, now) || !(p.caps & FUNK_CAP_BUNDLE)) continue;
-        if (espSend(p.mac, pkt, len)) cnt_.sent++;
+        if (espSend(p.mac, pkt, len, prio)) cnt_.sent++;
     }
 }
 
@@ -611,7 +624,7 @@ void FunkLink::handle(const uint8_t* mac, const uint8_t* data, int len, int8_t r
         PongBody* pb = (PongBody*)(pkt + ohl);
         memcpy(pb->to, mac, 6);
         memcpy(&pb->tUs, body, 4);
-        if (p->espAdded) espSend(mac, pkt, ohl + sizeof(PongBody));
+        if (p->espAdded) espSend(mac, pkt, ohl + sizeof(PongBody), true);
         break;
     }
     default:
