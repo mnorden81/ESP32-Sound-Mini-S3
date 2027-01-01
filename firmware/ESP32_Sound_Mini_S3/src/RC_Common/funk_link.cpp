@@ -100,8 +100,14 @@ static constexpr uint32_t ALIVE_MS     = 500;    // "verbunden"
 static constexpr uint32_t REACH_MS     = 1000;   // noch Daten hinschicken
 static constexpr int      RXQ_LEN      = 16;
 static constexpr int      RXQ_DATA     = FUNK_HDR_MAX + FUNK_BUNDLE_MAX;   // Kopf + Buendel
-static constexpr uint32_t ACK_WAIT_MS  = 200;    // Selbstheilung: Quittung ausgeblieben
-static constexpr uint16_t ERR_RUN_MAX  = 50;     //   bzw. so oft hintereinander Sendefehler
+// 1.15.1: Selbstheilung nur noch bei echtem Haenger. Vorher startete schon
+// ein kurzer Stau (200 ms ohne Quittung bzw. 50x ESP_ERR_ESPNOW_NO_MEM)
+// ESP-NOW neu, danach war die Warteschlange sofort wieder voll und das
+// Modul startete bis zu 8-mal pro Sekunde neu (D1 Mini als Zentrale).
+static constexpr uint32_t ACK_WAIT_MS  = 2000;   // Selbstheilung: so lange gar keine Quittung
+static constexpr uint16_t ERR_RUN_MAX  = 50;     //   bzw. so oft hintereinander echte Sendefehler
+static constexpr uint32_t RESTART_GAP_MS = 10000;   // hoechstens ein Neustart je 10 s
+static constexpr int32_t  TX_OPEN_MAX  = 6;      // 1.15.1: so viele Pakete gleichzeitig unterwegs
 
 struct FunkRxItem { uint8_t mac[6]; int8_t rssi; uint8_t len; uint8_t data[RXQ_DATA]; };
 
@@ -170,14 +176,27 @@ void FunkLink::onSentRaw(bool ok, bool unicast) {
     if (!ok && unicast) noAck_++;
 }
 
-// Jedes Senden laeuft hier durch: zaehlt fuer die Selbstheilung mit
+// Jedes Senden laeuft hier durch: zaehlt fuer die Selbstheilung mit.
+// 1.15.1: Sendebremse. Sind schon TX_OPEN_MAX Pakete ohne Quittung
+// unterwegs, wird das Paket ausgelassen (txBusy_, kein Fehler): Kanal-
+// Frames kommen ohnehin alle paar ms neu. ESP_ERR_ESPNOW_NO_MEM (Warte-
+// schlange des Funkteils voll) zaehlt ebenfalls nur als Stau.
 bool FunkLink::espSend(const uint8_t* mac, const uint8_t* data, size_t len) {
-    if (esp_now_send(mac, data, len) == ESP_OK) {
-        if ((int32_t)(submitCount_ - cbCount_) <= 0) waitSinceMs_ = millis();   // erste offene Quittung
+    uint32_t cb = cbCount_;
+    int32_t open = (int32_t)(submitCount_ - cb);
+    if (open < 0) { submitCount_ = cb; open = 0; }   // spaete Quittungen nach Neustart
+    if (open >= TX_OPEN_MAX) { txBusy_++; return false; }
+    esp_err_t e = esp_now_send(mac, data, len);
+    if (e == ESP_OK) {
+        if (open == 0) waitSinceMs_ = millis();   // erste offene Quittung
         submitCount_++;
         errRun_ = 0;
         return true;
     }
+    lastErr_ = (int32_t)e;
+    if (e == ESP_ERR_ESPNOW_NO_MEM) { txBusy_++; return false; }
+    sendErr_++;
+    if (errRun_ == 0) Serial.printf("Funk: Sendefehler %s (0x%X)\n", esp_err_to_name(e), (unsigned)e);
     if (errRun_ < 0xFFFF) errRun_++;
     return false;
 }
@@ -216,7 +235,12 @@ void FunkLink::radioStart() {
 // 1.10.0 Selbstheilung: Funktreiber haengt -> ESP-NOW neu starten
 void FunkLink::radioRestart(const char* why) {
     restarts_++;
-    Serial.printf("Funk: Neustart ESP-NOW (%s), %lu. Mal\n", why, (unsigned long)restarts_);
+    lastRestartMs_ = millis();
+    char en[40] = "-";
+    if (lastErr_) strlcpy(en, esp_err_to_name((esp_err_t)lastErr_), sizeof(en));
+    Serial.printf("Funk: Neustart ESP-NOW (%s), %lu. Mal, offen %ld, Stau %lu, letzter Fehler %s, Speicher %u\n",
+                  why, (unsigned long)restarts_, (long)(int32_t)(submitCount_ - cbCount_),
+                  (unsigned long)txBusy_, en, (unsigned)ESP.getFreeHeap());
     esp_now_deinit();
     if (esp_now_init() != ESP_OK) Serial.println("Funk: ESP-NOW Neustart fehlgeschlagen");
     radioStart();
@@ -409,7 +433,6 @@ void FunkLink::sendFrame(const uint8_t* f, uint8_t n) {
             built = true;
         }
         if (espSend(p.mac, pkt, hl + n)) cnt_.sent++;
-        else sendErr_++;
     }
     if (!any) { noPeer_++; return; }
     if (anyBundle) {
@@ -433,7 +456,6 @@ void FunkLink::flushBundle() {
     for (auto& p : peers_) {
         if (!reachable(p, now) || !(p.caps & FUNK_CAP_BUNDLE)) continue;
         if (espSend(p.mac, pkt, len)) cnt_.sent++;
-        else sendErr_++;
     }
 }
 
@@ -627,9 +649,10 @@ void FunkLink::loop() {
     if (bundle_.due(now)) flushBundle();
     if (now - lastPingMs_ >= PING_MS) { lastPingMs_ = now; sendPing(); }
     if (now - lastSecMs_ >= 1000) { lastSecMs_ += 1000; everySecond(); }
-    // 1.10.0 Selbstheilung
+    // 1.10.0 Selbstheilung (1.15.1: nur bei echtem Haenger, hoechstens alle 10 s)
     // Quittungen offen und seit ACK_WAIT_MS keine einzige mehr gekommen
     now = millis();
+    if (restarts_ && now - lastRestartMs_ < RESTART_GAP_MS) return;
     if ((int32_t)(submitCount_ - cbCount_) > 0 && now - waitSinceMs_ >= ACK_WAIT_MS &&
         (int32_t)(now - lastCbMs_) >= (int32_t)ACK_WAIT_MS) radioRestart("keine Quittung");
     else if (errRun_ >= ERR_RUN_MAX) radioRestart("Sendefehler");
@@ -641,6 +664,7 @@ void FunkLink::resetStats() {
         p.rx = p.lost = p.dropouts = p.maxGapMs = 0;
     }
     noAck_ = qFull_ = 0;
+    txBusy_ = 0;
     sendErr_ = crcErr_ = stale_ = rateDrop_ = 0;
     wrBytes_ = wrResync_ = backDrop_ = noPeer_ = 0;
     bundlesOut_ = bundlesIn_ = elrsDrop_ = 0;
@@ -712,6 +736,7 @@ String FunkLink::statusJson() const {
     j += ",\"crc\":" + String(crcErr_) + ",\"stale\":" + String(stale_) + ",\"rate_drop\":" + String(rateDrop_) + "}";
     // 1.10.0: ELRS-Link (0 unbekannt, 1 steht, 2 weg), Buendel, Neustarts
     j += ",\"elrs\":" + String(elrsLink()) + ",\"restarts\":" + String(restarts_);
+    j += ",\"txbusy\":" + String(txBusy_) + ",\"lasterr\":\"" + String(lastErr_ ? esp_err_to_name((esp_err_t)lastErr_) : "") + "\"";
     j += ",\"bundles_out\":" + String(bundlesOut_) + ",\"bundles_in\":" + String(bundlesIn_);
     j += ",\"elrs_drop\":" + String(elrsDrop_);
     // 1.5.1: Gesamtzaehler seit Start bzw. Zuruecksetzen

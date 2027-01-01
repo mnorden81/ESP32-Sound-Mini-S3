@@ -237,6 +237,8 @@ private:
     volatile uint32_t cbCount_ = 0, lastCbMs_ = 0;
     uint32_t   submitCount_ = 0, waitSinceMs_ = 0, restarts_ = 0;
     uint16_t   errRun_ = 0;
+    uint32_t   txBusy_ = 0, lastRestartMs_ = 0;   // 1.15.1: Sendebremse, Neustart-Sperre
+    int32_t    lastErr_ = 0;                      // 1.15.1: letzter esp_now_send-Fehler
     // 1.11.0 FUNK_WM (Wilhelms Master), Felder ab hier nur in dieser Rolle
     bool       wmBegin();
     void       wmLoop();

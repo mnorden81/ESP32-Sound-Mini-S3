@@ -14,7 +14,7 @@ PST.common = function (o) {
       mac: '24:6F:28:AA:10:01', id: c.id, ch: c.ch, pwr: c.pwr, rate: c.rate, back: c.back, connected: false, lost_ms: 0,
       loss: 0, rssi: 0, conflict: false, dup_addr: false,
       own: { ch_cable: 0, ch_funk: 0, frames_out: 0, frames_in: 0, sent: 0, noack: 0, qfull: 0, senderr: 0, crc: 0, stale: 0, rate_drop: 0 },
-      elrs: 0, restarts: 0, bundles_out: 0, bundles_in: 0, elrs_drop: 0,
+      elrs: 0, restarts: 0, txbusy: 0, lasterr: '', bundles_out: 0, bundles_in: 0, elrs_drop: 0,
       total: { frames_out: 0, frames_in: 0, sent: 0, wr_bytes: 0, wr_resync: 0, back_drop: 0, no_peer: 0 }, peers: [] };
     var k = funkReset ? 0 : 1;
     if (role === 'WM-Teilnehmer') {   // RC_Common 1.11.0: Teilnehmer an Wilhelm Meiers ESP-NOW-Master
@@ -24,7 +24,7 @@ PST.common = function (o) {
         loss: u ? 1 : 0, rssi: u ? -52 : 0, conflict: false, dup_addr: false,
         own: { ch_cable: 0, ch_funk: u ? 99 : 0, frames_out: u ? 8 : 0, frames_in: u ? 104 : 0, sent: u ? 99 : 0,
           noack: 0, qfull: 0, senderr: 0, crc: 0, stale: 0, rate_drop: 0 },
-        elrs: u ? 1 : 0, restarts: 0, bundles_out: 61234 * k, bundles_in: 61240 * k, elrs_drop: 0,
+        elrs: u ? 1 : 0, restarts: 0, txbusy: 0, lasterr: '', bundles_out: 61234 * k, bundles_in: 61240 * k, elrs_drop: 0,
         wm: { uid: u, found: !!u, slot: u ? 0 : -1, valid: !!u, scan: !u, joins: u ? 1 : 0, missed: 0, bad: 0 },
         total: { frames_out: 812 * k, frames_in: 7310 * k, sent: 640 * k, wr_bytes: 21456 * k, wr_resync: 0, back_drop: 0, no_peer: 0 },
         peers: u ? [{ name: 'WM-Master (ELRS)', role: 'Zentrale', partner: true, addr: 'Platz 1 = 0xD0',
@@ -36,7 +36,7 @@ PST.common = function (o) {
       loss: 0.2, rssi: -48, conflict: false, dup_addr: false,
       own: { ch_cable: z ? 250 : 0, ch_funk: z ? 0 : 99, frames_out: z ? 260 : 12, frames_in: z ? 12 : 260, sent: z ? 260 : 12,
         noack: 0, qfull: 0, senderr: 0, crc: 0, stale: 0, rate_drop: z ? 150 : 0 },
-      elrs: 1, restarts: 0, bundles_out: (z ? 100 : 10) * k, bundles_in: (z ? 10 : 100) * k, elrs_drop: 0,   // RC_Common 1.10.0
+      elrs: 1, restarts: 0, txbusy: 0, lasterr: '', bundles_out: (z ? 100 : 10) * k, bundles_in: (z ? 10 : 100) * k, elrs_drop: 0,   // RC_Common 1.10.0
       total: { frames_out: 51234 * k, frames_in: 2210 * k, sent: 51234 * k, wr_bytes: 812345 * k, wr_resync: 0, back_drop: 0, no_peer: 0 },
       peers: [{ name: z ? 'Sound Mini' : 'Zentrale', role: z ? 'Teilnehmer' : 'Zentrale', partner: true, addr: z ? '0xC2' : '0xC0',
         mac: '24:6F:28:AA:10:02', pps: z ? 12 : 99, loss: 0.2, rssi: -48, alive: true, drops: 0, gap: 38, up: '12 min', bundle: true }] };
